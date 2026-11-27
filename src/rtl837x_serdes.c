@@ -105,12 +105,27 @@ enum rtpcs_page {
 
 /* PAGE_ANA_MISC (0x20) */
 #define ANA_MISC_FRC             0x00
-#define  ANA_MISC_FRC_RX_EN_ON_MASK    BIT(4)
-#define  ANA_MISC_FRC_RX_EN_VAL_MASK   BIT(5)
-#define  ANA_MISC_FRC_PDOWN_ON_MASK    BIT(6)
-#define  ANA_MISC_FRC_PDOWN_VAL_MASK   BIT(7)
-#define  ANA_MISC_FRC_CMU_EN_ON_MASK   BIT(10)
 #define  ANA_MISC_FRC_CMU_EN_VAL_MASK  BIT(11)
+#define  ANA_MISC_FRC_CMU_EN_ON_MASK   BIT(10)
+#define   ANA_MISC_FRC_CMU_CFG_MASK \
+		(ANA_MISC_FRC_CMU_EN_ON_MASK | ANA_MISC_FRC_CMU_EN_VAL_MASK)
+#define   ANA_MISC_FRC_CMU_CFG_AUTO      0x0
+#define   ANA_MISC_FRC_CMU_CFG_FORCE_OFF 0x1
+#define   ANA_MISC_FRC_CMU_CFG_FORCE_ON  0x3
+#define  ANA_MISC_FRC_PDOWN_VAL_MASK   BIT(7)
+#define  ANA_MISC_FRC_PDOWN_ON_MASK    BIT(6)
+#define   ANA_MISC_FRC_PDOWN_CFG_MASK \
+		(ANA_MISC_FRC_PDOWN_ON_MASK | ANA_MISC_FRC_PDOWN_VAL_MASK)
+#define   ANA_MISC_FRC_PDOWN_CFG_AUTO      0x0
+#define   ANA_MISC_FRC_PDOWN_CFG_FORCE_OFF 0x1
+#define   ANA_MISC_FRC_PDOWN_CFG_FORCE_ON  0x3
+#define  ANA_MISC_FRC_RX_EN_VAL_MASK   BIT(5)
+#define  ANA_MISC_FRC_RX_EN_ON_MASK    BIT(4)
+#define   ANA_MISC_FRC_RX_EN_CFG_MASK \
+		(ANA_MISC_FRC_RX_EN_ON_MASK | ANA_MISC_FRC_RX_EN_VAL_MASK)
+#define   ANA_MISC_FRC_RX_EN_CFG_AUTO      0x0
+#define   ANA_MISC_FRC_RX_EN_CFG_FORCE_OFF 0x1
+#define   ANA_MISC_FRC_RX_EN_CFG_FORCE_ON  0x3
 
 /* PAGE_TGR_PRO_0 (0x06) */
 #define TGR_PRO_0_REG02   0x02
@@ -177,8 +192,13 @@ enum rtpcs_page {
 #define  SDS_REG00_XSG_TX_EN_MASK   BIT(0)
 
 #define SDS_REG02     0x02
-#define  SDS_REG02_XSG_SP_SDS_FRC_AN    BIT(8)
-#define  SDS_REG02_XSG_SP_SDS_FRC_AN_EN BIT(9)
+#define  SDS_REG02_XSG_SP_SDS_FRC_AN_VAL_MASK  BIT(9)
+#define  SDS_REG02_XSG_SP_SDS_FRC_AN_ON_MASK   BIT(8)
+#define   SDS_REG02_XSG_SP_SDS_FRC_AN_CFG_MASK \
+		(SDS_REG02_XSG_SP_SDS_FRC_AN_VAL_MASK | SDS_REG02_XSG_SP_SDS_FRC_AN_ON_MASK)
+#define   SDS_REG02_XSG_SP_SDS_FRC_AN_CFG_AUTO      0x0
+#define   SDS_REG02_XSG_SP_SDS_FRC_AN_CFG_FORCE_OFF 0x1
+#define   SDS_REG02_XSG_SP_SDS_FRC_AN_CFG_FORCE_ON  0x3
 
 #define SDS_REG04     0x04
 #define  SDS_REG04_SP_CFG_EN_LINK_FIB1G_MASK   BIT(2)
@@ -213,6 +233,11 @@ enum rtpcs_page {
 // REG04 seems to refer to @PAGE_FIB-REG04
 #define  WDIG_REG05_FRC_REG04_VAL_MASK  BIT(3)
 #define  WDIG_REG05_FRC_REG04_ON_MASK   BIT(2)
+#define   WDIG_REG05_FRC_REG04_CFG_MASK \
+		(WDIG_REG05_FRC_REG04_VAL_MASK | WDIG_REG05_FRC_REG04_ON_MASK)
+#define   WDIG_REG05_FRC_REG04_CFG_AUTO 0x0
+#define   WDIG_REG05_FRC_REG04_CFG_FORCE_OFF 0x1
+#define   WDIG_REG05_FRC_REG04_CFG_FORCE_ON  0x3
 
 #define WDIG_10GR_AN  0x0B             // might be wrong
 #define  WDIG_10GR_AN_PAUSE_MASK       BIT(2) // might be wrong
@@ -360,15 +385,15 @@ int rtl837x_serdes_pnswap_rx(struct realtek_priv *priv, u8 sds_idx, bool enable)
 	int ret;
 
 	/* SerDes PN swap: page 0x00 reg 0x00 (XSG, <=5G) + page 0x06 reg 0x02 (10GR) */
-	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_SDS,
-					 SDS_REG00,
+	ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
+					 PAGE_SDS, SDS_REG00,
 					 SDS_REG00_XSG_RX_INV_MASK,
 					 !!enable);
 	if (ret)
 		return ret;
 
-	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_TGR_PRO_0,
-					 TGR_PRO_0_REG02,
+	ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
+					 PAGE_TGR_PRO_0, TGR_PRO_0_REG02,
 					 TGR_PRO_0_REG02_10GR_RX_INV_MASK,
 					 !!enable);
 	if (ret)
@@ -382,15 +407,15 @@ int rtl837x_serdes_pnswap_tx(struct realtek_priv *priv, u8 sds_idx, bool enable)
 	int ret;
 
 	/* SerDes PN swap: page 0x00 reg 0x00 (XSG, <=5G) + page 0x06 reg 0x02 (10GR) */
-	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_SDS,
-					 SDS_REG00,
+	ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
+					 PAGE_SDS, SDS_REG00,
 					 SDS_REG00_XSG_TX_INV_MASK,
 					 !!enable);
 	if (ret)
 		return ret;
 
-	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_TGR_PRO_0,
-					 TGR_PRO_0_REG02,
+	ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
+					 PAGE_TGR_PRO_0, TGR_PRO_0_REG02,
 					 TGR_PRO_0_REG02_10GR_TX_INV_MASK,
 					 !!enable);
 	if (ret)
@@ -406,20 +431,20 @@ int rtl837x_serdes_reset_XSG(struct realtek_priv *priv, u8 sds_idx)
 	u16 rx_sts, tmp;
 	int ret;
 
-	ret = rtl837x_sds_reg_bits_read(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					ANA_MISC_FRC_RX_EN_VAL_MASK | ANA_MISC_FRC_RX_EN_ON_MASK,
-			  &rx_sts
-			);
+	ret = rtl837x_sds_reg_bits_read(priv, sds_idx,
+					PAGE_ANA_MISC, ANA_MISC_FRC,
+					ANA_MISC_FRC_RX_EN_CFG_MASK,
+					&rx_sts);
 	if (ret)
 		return ret;
 
-	// check serdes rx status
-	// 0,2,3: rx is enabled
-	// 1    : rx is disabled
-	if (rx_sts == 1) // do nothing when rx is disabled
+	// Do nothing when rx is disabled
+	if (rx_sts == ANA_MISC_FRC_RX_EN_CFG_FORCE_OFF)
 		return 0;
 
-	ret = rtl837x_sds_reg_read(priv, sds_idx, PAGE_SDS_EXT, SDS_EXT_XSG_STS, &tmp);
+	ret = rtl837x_sds_reg_read(priv, sds_idx,
+				   PAGE_SDS_EXT, SDS_EXT_XSG_STS,
+				   &tmp);
 	if (ret)
 		return ret;
 
@@ -782,47 +807,45 @@ int rtl837x_serdes_off(struct realtek_priv *priv, u8 sds_idx)
 	int ret;
 	// Force enable Rx
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_RX_EN_VAL_MASK | ANA_MISC_FRC_RX_EN_ON_MASK,
-			    0x3
-		);
+					 ANA_MISC_FRC_RX_EN_CFG_MASK,
+					 ANA_MISC_FRC_RX_EN_CFG_FORCE_ON);
 	if (ret)
 		return ret;
 	msleep(20);
 	// Force disable Rx
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_RX_EN_VAL_MASK | ANA_MISC_FRC_RX_EN_ON_MASK,
-			    0x1
-		);
+					 ANA_MISC_FRC_RX_EN_CFG_MASK,
+					 ANA_MISC_FRC_RX_EN_CFG_FORCE_OFF);
 	if (ret)
 		return ret;
 	msleep(50);
 
 	// Force Power ON
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_PDOWN_ON_MASK | ANA_MISC_FRC_PDOWN_VAL_MASK,
-			    0x1);
+					 ANA_MISC_FRC_PDOWN_CFG_MASK,
+					 ANA_MISC_FRC_PDOWN_CFG_FORCE_OFF);
 	if (ret)
 		return ret;
 	msleep(20);
 	// Force Power OFF
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_PDOWN_ON_MASK | ANA_MISC_FRC_PDOWN_VAL_MASK,
-			    0x3);
+					 ANA_MISC_FRC_PDOWN_CFG_MASK,
+					 ANA_MISC_FRC_PDOWN_CFG_FORCE_ON);
 	if (ret)
 		return ret;
 	msleep(50);
 
 	// Force enable CMU(Clock Multiplier Unit(PLL))
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_CMU_EN_ON_MASK | ANA_MISC_FRC_CMU_EN_VAL_MASK,
-			    0x3);
+					 ANA_MISC_FRC_CMU_CFG_MASK,
+					 ANA_MISC_FRC_CMU_CFG_FORCE_ON);
 	if (ret)
 		return ret;
 	msleep(20);
 	// Force disable CMU(Clock Multiplier Unit(PLL))
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_CMU_EN_ON_MASK | ANA_MISC_FRC_CMU_EN_VAL_MASK,
-			    0x1);
+					 ANA_MISC_FRC_CMU_CFG_MASK,
+					 ANA_MISC_FRC_CMU_CFG_FORCE_OFF);
 	if (ret)
 		return ret;
 	msleep(50);
@@ -835,69 +858,66 @@ int rtl837x_serdes_on(struct realtek_priv *priv, u8 sds_idx)
 	int ret;
 	// Force disable CMU(Clock Multiplier Unit(PLL))
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_CMU_EN_ON_MASK | ANA_MISC_FRC_CMU_EN_VAL_MASK,
-		    0x1);
+					 ANA_MISC_FRC_CMU_CFG_MASK,
+					 ANA_MISC_FRC_CMU_CFG_FORCE_OFF);
 	if (ret)
 		return ret;
 	msleep(20);
 	// Force enable CMU(Clock Multiplier Unit(PLL))
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_CMU_EN_ON_MASK | ANA_MISC_FRC_CMU_EN_VAL_MASK,
-		    0x3);
+					 ANA_MISC_FRC_CMU_CFG_MASK,
+					 ANA_MISC_FRC_CMU_CFG_FORCE_ON);
 	if (ret)
 		return ret;
 	msleep(50);
 	// Switch to auto Mode CMU(Clock Multiplier Unit(PLL))
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_CMU_EN_ON_MASK | ANA_MISC_FRC_CMU_EN_VAL_MASK,
-		    0x0);
+					 ANA_MISC_FRC_CMU_CFG_MASK,
+					 ANA_MISC_FRC_CMU_CFG_AUTO);
 	if (ret)
 		return ret;
 	msleep(20);
 
 	// Force Power OFF
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_PDOWN_ON_MASK | ANA_MISC_FRC_PDOWN_VAL_MASK,
-		    0x3);
+					 ANA_MISC_FRC_PDOWN_CFG_MASK,
+					 ANA_MISC_FRC_PDOWN_CFG_FORCE_ON);
 	if (ret)
 		return ret;
 	msleep(20);
 	// Force Power ON
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_PDOWN_ON_MASK | ANA_MISC_FRC_PDOWN_VAL_MASK,
-		    0x1);
+					 ANA_MISC_FRC_PDOWN_CFG_MASK,
+					 ANA_MISC_FRC_PDOWN_CFG_FORCE_OFF);
 	if (ret)
 		return ret;
 	msleep(50);
 	// Power Auto Mode
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_PDOWN_ON_MASK | ANA_MISC_FRC_PDOWN_VAL_MASK,
-		    0x0);
+					 ANA_MISC_FRC_PDOWN_CFG_MASK,
+					 ANA_MISC_FRC_PDOWN_CFG_AUTO);
 	if (ret)
 		return ret;
 	msleep(20);
 
 	// Force disable Rx
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_RX_EN_VAL_MASK | ANA_MISC_FRC_RX_EN_ON_MASK,
-		    0x1
-		);
+					 ANA_MISC_FRC_RX_EN_CFG_MASK,
+					 ANA_MISC_FRC_RX_EN_CFG_FORCE_OFF);
 	if (ret)
 		return ret;
 	msleep(20);
 	// Force enable Rx
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_RX_EN_VAL_MASK | ANA_MISC_FRC_RX_EN_ON_MASK,
-		    0x3
-		);
+					 ANA_MISC_FRC_RX_EN_CFG_MASK,
+					 ANA_MISC_FRC_RX_EN_CFG_FORCE_ON);
 	if (ret)
 		return ret;
 	msleep(50);
 	// Rx auto
 	ret = rtl837x_sds_reg_bits_write(priv, sds_idx, PAGE_ANA_MISC, ANA_MISC_FRC,
-					 ANA_MISC_FRC_RX_EN_VAL_MASK | ANA_MISC_FRC_RX_EN_ON_MASK,
-		    0x0
-		);
+					 ANA_MISC_FRC_RX_EN_CFG_MASK,
+					 ANA_MISC_FRC_RX_EN_CFG_AUTO);
 	if (ret)
 		return ret;
 	msleep(50);
@@ -922,15 +942,13 @@ static int rtl837x_serdes_pause_frame_config(struct realtek_priv *priv, u8 sds_i
 	case PHY_INTERFACE_MODE_100BASEX:
 		ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
 						 PAGE_WDIG, WDIG_REG05,
-						 WDIG_REG05_FRC_REG04_ON_MASK |
-						  WDIG_REG05_FRC_REG04_VAL_MASK,
-						 0x3);
+						 WDIG_REG05_FRC_REG04_CFG_MASK,
+						 WDIG_REG05_FRC_REG04_CFG_FORCE_ON);
 		if (ret)
 			return ret;
 
 		ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
-						 PAGE_FIB,
-						 MII_ADVERTISE,
+						 PAGE_FIB, MII_ADVERTISE,
 						 ADVERTISE_PAUSE_ASYM |
 						  ADVERTISE_PAUSE_CAP,
 						 adv);
@@ -940,16 +958,14 @@ static int rtl837x_serdes_pause_frame_config(struct realtek_priv *priv, u8 sds_i
 	case PHY_INTERFACE_MODE_1000BASEX:
 	case PHY_INTERFACE_MODE_2500BASEX:
 		ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
-						 PAGE_WDIG, 5,
-						 WDIG_REG05_FRC_REG04_ON_MASK |
-						  WDIG_REG05_FRC_REG04_VAL_MASK,
+						 PAGE_WDIG, WDIG_REG05,
+						 WDIG_REG05_FRC_REG04_CFG_MASK,
 						 0x2);
 		if (ret)
 			return ret;
 
 		ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
-						 PAGE_FIB,
-						 MII_ADVERTISE,
+						 PAGE_FIB, MII_ADVERTISE,
 						 ADVERTISE_1000XPSE_ASYM |
 						  ADVERTISE_1000XPAUSE,
 						 adv);
@@ -958,8 +974,7 @@ static int rtl837x_serdes_pause_frame_config(struct realtek_priv *priv, u8 sds_i
 		break;
 	case PHY_INTERFACE_MODE_10GBASER:
 		ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
-						 PAGE_WDIG,
-						 WDIG_10GR_AN,
+						 PAGE_WDIG, WDIG_10GR_AN,
 						 WDIG_10GR_AN_ASYM_PAUSE_MASK |
 						  WDIG_10GR_AN_PAUSE_MASK,
 						 adv);
@@ -985,25 +1000,20 @@ int rtl837x_serdes_set_autoneg(struct realtek_priv *priv, u8 sds_idx,
 	case PHY_INTERFACE_MODE_2500BASEX:
 		if (neg_mode == PHYLINK_PCS_NEG_INBAND_ENABLED)
 			ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
-							 PAGE_SDS,
-							 SDS_REG02,
-							 SDS_REG02_XSG_SP_SDS_FRC_AN_EN |
-							 SDS_REG02_XSG_SP_SDS_FRC_AN,
-							 0x3);
+							 PAGE_SDS, SDS_REG02,
+							 SDS_REG02_XSG_SP_SDS_FRC_AN_CFG_MASK,
+							 SDS_REG02_XSG_SP_SDS_FRC_AN_CFG_FORCE_ON);
 		else
 			ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
-							 PAGE_SDS,
-							 SDS_REG02,
-							 SDS_REG02_XSG_SP_SDS_FRC_AN_EN |
-							 SDS_REG02_XSG_SP_SDS_FRC_AN,
-							 0x1);
+							 PAGE_SDS, SDS_REG02,
+							 SDS_REG02_XSG_SP_SDS_FRC_AN_CFG_MASK,
+							 SDS_REG02_XSG_SP_SDS_FRC_AN_CFG_FORCE_OFF);
 		if (ret)
 			return ret;
 
 		/* Set SP_CFG_EN_LINK_FIB1G to enable fiberNwayForceLink */
 		ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
-						 PAGE_SDS,
-						 SDS_REG04,
+						 PAGE_SDS, SDS_REG04,
 						 SDS_REG04_SP_CFG_EN_LINK_FIB1G_MASK,
 						 0x1);
 		if (ret)
@@ -1012,8 +1022,7 @@ int rtl837x_serdes_set_autoneg(struct realtek_priv *priv, u8 sds_idx,
 	case PHY_INTERFACE_MODE_USXGMII:
 		if (neg_mode == PHYLINK_PCS_NEG_INBAND_ENABLED)
 			ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
-							 PAGE_TGR_PRO_1,
-							 TGR_PRO_1_REG17,
+							 PAGE_TGR_PRO_1, TGR_PRO_1_REG17,
 							 TGR_PRO_1_REG17_QHSG_AN_CH0_EN_MASK |
 							 TGR_PRO_1_REG17_QHSG_AN_CH1_EN_MASK |
 							 TGR_PRO_1_REG17_QHSG_AN_CH2_EN_MASK |
@@ -1021,8 +1030,7 @@ int rtl837x_serdes_set_autoneg(struct realtek_priv *priv, u8 sds_idx,
 							 0xf);
 		else
 			ret = rtl837x_sds_reg_bits_write(priv, sds_idx,
-							 PAGE_TGR_PRO_1,
-							 TGR_PRO_1_REG17,
+							 PAGE_TGR_PRO_1, TGR_PRO_1_REG17,
 							 TGR_PRO_1_REG17_QHSG_AN_CH0_EN_MASK |
 							 TGR_PRO_1_REG17_QHSG_AN_CH1_EN_MASK |
 							 TGR_PRO_1_REG17_QHSG_AN_CH2_EN_MASK |
