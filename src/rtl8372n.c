@@ -422,6 +422,7 @@ struct rtl8372n {
 	bool dsa_tag_8021q_vid[4096];
 	struct rtl8372n_port ports[RTL837X_NUM_PORTS];
 	const struct rtl837x_chip_info *chip_info;
+	signed char mdio_addr_port[PHY_MAX_ADDR];
 };
 
 static const struct rtl837x_chip_info rtl837x_chip_infos[] = {
@@ -816,164 +817,6 @@ static enum dsa_tag_protocol rtl8372n_get_tag_protocol(struct dsa_switch *ds,
 	dev_dbg(dev, "get_DSA_PROTO port:%d\n", port);
 
 	return priv->tag_proto;
-}
-
-static int rtl8372n_mdio_phy_read_c22(struct mii_bus *bus, int addr, int regnum)
-{
-	struct realtek_priv *priv = bus->priv;
-	u16 val;
-	int ret;
-
-	ret = priv->ops->phy_read_c22(priv, addr, regnum, &val);
-
-	if (ret)
-		return ret;
-
-	return val;
-}
-
-static int rtl8372n_mdio_phy_write_c22(struct mii_bus *bus, int addr, int regnum, u16 val)
-{
-	struct realtek_priv *priv = bus->priv;
-
-	return priv->ops->phy_write_c22(priv, addr, regnum, val);
-}
-
-static int rtl8372n_mdio_phy_read_c45(struct mii_bus *bus, int port, int devad, int regnum)
-{
-	struct realtek_priv *priv = bus->priv;
-	u16 val;
-	int ret;
-
-	ret = priv->ops->phy_read_c45(priv, port, devad, regnum, &val);
-	if (ret)
-		return ret;
-
-	return val;
-}
-
-static int rtl8372n_mdio_phy_write_c45(struct mii_bus *bus, int port, int devad,
-				       int regnum, u16 val)
-{
-	struct realtek_priv *priv = bus->priv;
-
-	return priv->ops->phy_write_c45(priv, port, devad, regnum, val);
-}
-
-static struct device_node *of_get_phy_node(struct device_node *dn)
-{
-	struct device_node *phy_dn;
-
-	phy_dn = of_parse_phandle(dn, "phy-handle", 0);
-	if (!phy_dn)
-		phy_dn = of_parse_phandle(dn, "phy", 0);
-
-	return phy_dn;
-}
-
-static int rtl8372n_setup_mdio(struct realtek_priv *priv)
-{
-	struct device_node *phy_dn, *mnp, *phy_parent_mnp;
-	const struct rtl837x_chip_info *chip_info;
-	struct rtl8372n *chip_data = priv->chip_data;
-	struct device_node *np = priv->dev->of_node;
-	struct dsa_switch *ds = priv->ds;
-	struct mii_bus *bus;
-	struct dsa_port *dp;
-	struct device *dev = priv->dev;
-	static int idx;
-	u32 phy_addr;
-	int ret = 0;
-
-	chip_info = chip_data->chip_info;
-
-	mnp = of_get_child_by_name(np, "mdio");
-
-	if (!mnp || !of_device_is_available(mnp)) {
-		dev_err(priv->dev, "not found mdio node in device node");
-		ret = -ENODEV;
-		goto out;
-	}
-
-	bus = devm_mdiobus_alloc(dev);
-	if (!bus) {
-		ret = -ENOMEM;
-		goto out;
-	}
-
-	if (!mnp)
-		ds->user_mii_bus = bus;
-
-	bus->priv = priv;
-	bus->name = KBUILD_MODNAME "-mdio";
-	snprintf(bus->id, MII_BUS_ID_SIZE, KBUILD_MODNAME "-%d", idx++);
-	bus->read = rtl8372n_mdio_phy_read_c22;
-	bus->write = rtl8372n_mdio_phy_write_c22;
-	bus->read_c45 = rtl8372n_mdio_phy_read_c45;
-	bus->write_c45 = rtl8372n_mdio_phy_write_c45;
-	bus->parent = dev;
-	bus->phy_mask = ~ds->phys_mii_mask;
-
-	ret = devm_of_mdiobus_register(dev, bus, mnp);
-	if (ret) {
-		dev_err(dev, "failed to register MDIO bus: %d\n", ret);
-		goto out;
-	}
-
-	dsa_switch_for_each_available_port(dp, ds) {
-		phy_dn = of_get_phy_node(dp->dn);
-		if (phy_dn)
-			phy_parent_mnp = of_get_parent(phy_dn);
-		else
-			phy_parent_mnp = NULL;
-		if (phy_dn)
-			ret = of_property_read_u32(phy_dn, "reg", &phy_addr);
-		if (ret ||
-		    !phy_dn || !phy_parent_mnp ||
-			  phy_parent_mnp != mnp ||
-			  chip_info->port_feature[dp->index] & RTL837X_PORT_FEATURE_INTERNAL) {
-			/* Check the Internal port is connected to the correct phy handle */
-			if (!ret && phy_dn && phy_parent_mnp &&
-			    chip_info->port_feature[dp->index] & RTL837X_PORT_FEATURE_INTERNAL &&
-				  (phy_addr != dp->index || phy_parent_mnp != mnp)) {
-				if (phy_parent_mnp)
-					of_node_put(phy_parent_mnp);
-				if (phy_dn)
-					of_node_put(phy_dn);
-				dev_err(priv->dev,
-					"Internal port(%d) connect to a invalid phy(%d)\n",
-					dp->index, phy_addr);
-				ret = -ENODEV;
-				goto out;
-			}
-
-			dev_dbg(priv->dev,
-				"[%s] use port index(%d) as phy addr\n",
-				__func__, dp->index);
-			phy_addr = dp->index;
-		}
-		if (phy_parent_mnp)
-			of_node_put(phy_parent_mnp);
-		if (phy_dn)
-			of_node_put(phy_dn);
-
-		dev_dbg(priv->dev, "[%s] set port(%d) phy addr 0x%x\n", __func__,
-			dp->index, phy_addr);
-
-		/* set port mdio address */
-		ret = regmap_update_bits(priv->map,
-					 RTL837X_SMI_PORT_MDIO_ADDR_REG(dp->index),
-			    RTL837X_SMI_PORT_MDIO_ADDR_MASK(dp->index),
-			    phy_addr << __ffs(RTL837X_SMI_PORT_MDIO_ADDR_MASK(dp->index))
-			);
-		if (ret)
-			goto out;
-	}
-
-out:
-	if (mnp)
-		of_node_put(mnp);
-	return ret;
 }
 
 static unsigned int rtl8372n_sds_pcs_inband_caps(struct phylink_pcs *pcs,
@@ -2632,6 +2475,232 @@ static void rtl8372n_port_stp_state_set(struct dsa_switch *ds, int port, u8 stat
 				       RTL837X_MSTI_CTRL_PORT_STATE_MASK(port), val
 				);
 	}
+}
+
+static struct device_node *of_get_phy_node(struct device_node *dn)
+{
+	struct device_node *phy_dn;
+
+	phy_dn = of_parse_phandle(dn, "phy-handle", 0);
+	if (!phy_dn)
+		phy_dn = of_parse_phandle(dn, "phy", 0);
+
+	return phy_dn;
+}
+
+/*
+ * The RTL8372N features three MDIO buses: BUS0, BUS1, BUS2.
+ * BUS1 is connected exclusively to the internal PHY and is not routed to any external GPIO pins.
+ * Requests for ports 0–3 are mapped to BUS0.
+ * Requests for ports 4–7 are mapped to BUS1.
+ * Requests for port 8 are mapped to BUS2.
+ */
+static int rtl8372n_mdiobus_map_ports(struct realtek_priv *priv)
+{
+	struct device_node *mdio_dn, *phy_dn, *phy_mdio_dn;
+	const struct rtl837x_chip_info *chip_info;
+	struct rtl8372n *chip_data = priv->chip_data;
+	struct dsa_switch *ds = priv->ds;
+	struct dsa_port *dp;
+	u32 phy_addr;
+	int ret = 0;
+
+	chip_info = chip_data->chip_info;
+
+	for (int i = 0; i < PHY_MAX_ADDR; i++)
+		chip_data->mdio_addr_port[i] = -1;
+
+	mdio_dn = of_get_child_by_name(priv->dev->of_node, "mdio");
+
+	if (!mdio_dn || !of_device_is_available(mdio_dn)) {
+		dev_err(priv->dev, "mdio bus is not avavlabe");
+		ret = -ENODEV;
+		goto out;
+	}
+
+	dsa_switch_for_each_available_port(dp, ds) {
+		phy_dn = of_get_phy_node(dp->dn);
+		if (phy_dn)
+			phy_mdio_dn = of_get_parent(phy_dn);
+		else
+			phy_mdio_dn = NULL;
+
+		if (phy_dn)
+			ret = of_property_read_u32(phy_dn, "reg", &phy_addr);
+
+		if (ret) {
+			if (phy_dn)
+				of_node_put(phy_dn);
+			if (phy_mdio_dn)
+				of_node_put(phy_mdio_dn);
+			dev_err(priv->dev,
+				"Faled to get port(%d) phy addr\n",
+				dp->index);
+			ret = -ENODEV;
+			goto out;
+		}
+
+		/* Check the Internal port is connected to the correct phy handle */
+		if (chip_info->port_feature[dp->index] & RTL837X_PORT_FEATURE_INTERNAL &&
+		    (!phy_dn || !phy_mdio_dn ||
+		     phy_mdio_dn != mdio_dn ||
+		     phy_addr != dp->index)) {
+			if (phy_dn)
+				of_node_put(phy_dn);
+			if (phy_mdio_dn)
+				of_node_put(phy_mdio_dn);
+			dev_err(priv->dev,
+				"Internal port(%d) connect to a invalid phy(%d)\n",
+				dp->index, phy_addr);
+			ret = -ENODEV;
+			goto out;
+		}
+
+		/* If an external port is connected to an
+		 * MDIO bus that does not belong to this chip
+		 */
+		if (!(chip_info->port_feature[dp->index] & RTL837X_PORT_FEATURE_INTERNAL) &&
+		    (ret ||
+		     !phy_dn || !phy_mdio_dn ||
+		     phy_mdio_dn != mdio_dn)) {
+			phy_addr = dp->index;
+		}
+
+		if (phy_dn)
+			of_node_put(phy_dn);
+		if (phy_mdio_dn)
+			of_node_put(phy_mdio_dn);
+
+		dev_dbg(priv->dev, "[%s] set port(%d) phy addr 0x%x\n", __func__,
+			dp->index, phy_addr);
+
+		/* Set port mdio address */
+		ret = regmap_update_bits(priv->map,
+					 RTL837X_SMI_PORT_MDIO_ADDR_REG(dp->index),
+			    RTL837X_SMI_PORT_MDIO_ADDR_MASK(dp->index),
+			    phy_addr << __ffs(RTL837X_SMI_PORT_MDIO_ADDR_MASK(dp->index))
+			);
+		if (ret)
+			goto out;
+
+		/* Record the port corresponding to the address */
+		chip_data->mdio_addr_port[phy_addr] = dp->index;
+	}
+out:
+	if (mdio_dn)
+		of_node_put(mdio_dn);
+	return ret;
+}
+
+static int rtl8372n_mdio_phy_read_c22(struct mii_bus *bus, int addr, int regnum)
+{
+	struct realtek_priv *priv = bus->priv;
+	struct rtl8372n *chip_data = priv->chip_data;
+	int port = chip_data->mdio_addr_port[addr];
+	u16 val;
+	int ret;
+
+	if (port < 0)
+		return -ENODEV;
+
+	ret = priv->ops->phy_read_c22(priv, port, regnum, &val);
+	if (ret)
+		return ret;
+
+	return val;
+}
+
+static int rtl8372n_mdio_phy_write_c22(struct mii_bus *bus, int addr, int regnum, u16 val)
+{
+	struct realtek_priv *priv = bus->priv;
+	struct rtl8372n *chip_data = priv->chip_data;
+	int port = chip_data->mdio_addr_port[addr];
+
+	if (port < 0)
+		return -ENODEV;
+
+	return priv->ops->phy_write_c22(priv, port, regnum, val);
+}
+
+static int rtl8372n_mdio_phy_read_c45(struct mii_bus *bus, int addr, int devad, int regnum)
+{
+	struct realtek_priv *priv = bus->priv;
+	struct rtl8372n *chip_data = priv->chip_data;
+	int port = chip_data->mdio_addr_port[addr];
+	u16 val;
+	int ret;
+
+	if (port < 0)
+		return -ENODEV;
+
+	ret = priv->ops->phy_read_c45(priv, port, devad, regnum, &val);
+	if (ret)
+		return ret;
+
+	return val;
+}
+
+static int rtl8372n_mdio_phy_write_c45(struct mii_bus *bus, int addr, int devad,
+				       int regnum, u16 val)
+{
+	struct realtek_priv *priv = bus->priv;
+	struct rtl8372n *chip_data = priv->chip_data;
+	int port = chip_data->mdio_addr_port[addr];
+
+	if (port < 0)
+		return -ENODEV;
+
+	return priv->ops->phy_write_c45(priv, port, devad, regnum, val);
+}
+
+static int rtl8372n_setup_mdio(struct realtek_priv *priv)
+{
+	struct device_node *mdio_dn;
+	struct dsa_switch *ds = priv->ds;
+	struct mii_bus *bus;
+	static int idx;
+	int ret = 0;
+
+	ret = rtl8372n_mdiobus_map_ports(priv);
+	if (ret)
+		return ret;
+
+	mdio_dn = of_get_child_by_name(priv->dev->of_node, "mdio");
+
+	if (!mdio_dn || !of_device_is_available(mdio_dn)) {
+		dev_err(priv->dev, "not found mdio node in device node");
+		ret = -ENODEV;
+		goto out;
+	}
+
+	bus = devm_mdiobus_alloc(priv->dev);
+	if (!bus) {
+		ret = -ENOMEM;
+		goto out;
+	}
+
+	if (!mdio_dn)
+		ds->user_mii_bus = bus;
+
+	bus->priv = priv;
+	bus->name = KBUILD_MODNAME "-mdio";
+	snprintf(bus->id, MII_BUS_ID_SIZE, KBUILD_MODNAME "-%d", idx++);
+	bus->read = rtl8372n_mdio_phy_read_c22;
+	bus->write = rtl8372n_mdio_phy_write_c22;
+	bus->read_c45 = rtl8372n_mdio_phy_read_c45;
+	bus->write_c45 = rtl8372n_mdio_phy_write_c45;
+	bus->parent = priv->dev;
+
+	ret = devm_of_mdiobus_register(priv->dev, bus, mdio_dn);
+	if (ret) {
+		dev_err(priv->dev, "failed to register MDIO bus: %d\n", ret);
+		goto out;
+	}
+
+out:
+	if (mdio_dn)
+		of_node_put(mdio_dn);
+	return ret;
 }
 
 static int rtl8372n_of_setup_phy_and_serdes(struct realtek_priv *priv)
