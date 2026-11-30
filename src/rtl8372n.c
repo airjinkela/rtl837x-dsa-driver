@@ -422,6 +422,7 @@ struct rtl8372n {
 	bool dsa_tag_8021q_vid[4096];
 	struct rtl8372n_port ports[RTL837X_NUM_PORTS];
 	const struct rtl837x_chip_info *chip_info;
+	/* MDIO bus address -> switch port, -1 if the address is unused */
 	signed char mdio_addr_port[PHY_MAX_ADDR];
 };
 
@@ -2488,12 +2489,38 @@ static struct device_node *of_get_phy_node(struct device_node *dn)
 	return phy_dn;
 }
 
+static struct device_node *of_phy_get_bus_node(struct device_node *dn)
+{
+	struct device_node *parent = of_get_parent(dn);
+	struct device_node *grandparent;
+
+	if (parent && of_node_name_eq(parent, "ethernet-phy-package")) {
+		grandparent = of_get_parent(parent);
+		of_node_put(parent);
+
+		return grandparent;
+	}
+
+	return parent;
+}
+
 /*
- * The RTL8372N features three MDIO buses: BUS0, BUS1, BUS2.
- * BUS1 is connected exclusively to the internal PHY and is not routed to any external GPIO pins.
- * Requests for ports 0–3 are mapped to BUS0.
- * Requests for ports 4–7 are mapped to BUS1.
- * Requests for port 8 are mapped to BUS2.
+ * The RTL8372N exposes three MDIO buses: BUS0, BUS1 and BUS2.
+ * BUS1 is wired to the internal PHYs only and is not routed to any external
+ * pin, so it cannot be driven from the outside.
+ *
+ * Phy requests are dispatched as follows:
+ *   ports 0-3 -> BUS0
+ *   ports 4-7 -> BUS1 (internal PHYs)
+ *   port 8    -> BUS2
+ *
+ * The switch MDIO engine does not take an MDIO address: it addresses the PHY
+ * of a port through that port's SMI_PORT_MDIO_ADDR register field, i.e. the
+ * request carries the port the PHY is bound to. Since the MDIO core calls
+ * bus->read()/write() with the phy address from DT, mdio_addr_port[] records
+ * the bus address -> port mapping here (it is filled in below), so that the
+ * read/write callbacks can translate the incoming address into the port the
+ * hardware expects.
  */
 static int rtl8372n_mdiobus_map_ports(struct realtek_priv *priv)
 {
@@ -2502,7 +2529,7 @@ static int rtl8372n_mdiobus_map_ports(struct realtek_priv *priv)
 	struct rtl8372n *chip_data = priv->chip_data;
 	struct dsa_switch *ds = priv->ds;
 	struct dsa_port *dp;
-	u32 phy_addr;
+	int phy_addr;
 	int ret = 0;
 
 	chip_info = chip_data->chip_info;
@@ -2520,24 +2547,12 @@ static int rtl8372n_mdiobus_map_ports(struct realtek_priv *priv)
 
 	dsa_switch_for_each_available_port(dp, ds) {
 		phy_dn = of_get_phy_node(dp->dn);
-		if (phy_dn)
-			phy_mdio_dn = of_get_parent(phy_dn);
-		else
+		if (phy_dn) {
+			phy_addr = of_mdio_parse_addr(priv->dev, phy_dn);
+			phy_mdio_dn = of_phy_get_bus_node(phy_dn);
+		} else {
+			phy_addr = -ENODEV;
 			phy_mdio_dn = NULL;
-
-		if (phy_dn)
-			ret = of_property_read_u32(phy_dn, "reg", &phy_addr);
-
-		if (ret) {
-			if (phy_dn)
-				of_node_put(phy_dn);
-			if (phy_mdio_dn)
-				of_node_put(phy_mdio_dn);
-			dev_err(priv->dev,
-				"Faled to get port(%d) phy addr\n",
-				dp->index);
-			ret = -ENODEV;
-			goto out;
 		}
 
 		/* Check the Internal port is connected to the correct phy handle */
@@ -2560,7 +2575,7 @@ static int rtl8372n_mdiobus_map_ports(struct realtek_priv *priv)
 		 * MDIO bus that does not belong to this chip
 		 */
 		if (!(chip_info->port_feature[dp->index] & RTL837X_PORT_FEATURE_INTERNAL) &&
-		    (ret ||
+		    (phy_addr < 0 ||
 		     !phy_dn || !phy_mdio_dn ||
 		     phy_mdio_dn != mdio_dn)) {
 			phy_addr = dp->index;
