@@ -18,32 +18,28 @@
  * Internal SerDes registers are reached through an indirect access window:
  * write the page/register/port index, then read or write the data register.
  */
-#define RTL837X_SDS_INDACS_CMD_REG                      0x3F8
-#define   RTL837X_SDS_INDACS_CMD_TRIGGER_MASK           BIT(15)
-#define   RTL837X_SDS_INDACS_CMD_WR_MASK                BIT(14)
-#define   RTL837X_SDS_INDACS_CMD_REGAD_MASK             GENMASK(11, 7)
-#define   RTL837X_SDS_INDACS_CMD_PAGE_MASK              GENMASK(6, 1)
-#define   RTL837X_SDS_INDACS_CMD_INDEX_MASK             BIT(0)
-#define RTL837X_SDS_INDACS_ADR_REG                      0x3FC
-#define RTL837X_SDS_INDACS_DATA_REG                     0x400
+#define RTL837X_SDS_INDIRECT_ACCESS_CMD_REG                      0x3F8
+#define   RTL837X_SDS_INDIRECT_ACCESS_CMD_TRIGGER_MASK           BIT(15)
+#define   RTL837X_SDS_INDIRECT_ACCESS_CMD_WR_MASK                BIT(14)
+#define   RTL837X_SDS_INDIRECT_ACCESS_CMD_REGAD_MASK             GENMASK(11, 7)
+#define   RTL837X_SDS_INDIRECT_ACCESS_CMD_PAGE_MASK              GENMASK(6, 1)
+#define   RTL837X_SDS_INDIRECT_ACCESS_CMD_INDEX_MASK             BIT(0)
+#define RTL837X_SDS_INDIRECT_ACCESS_READ_DATA_REG                0x3FC
+#define RTL837X_SDS_INDIRECT_ACCESS_WRITE_DATA_REG               0x400
 
-/*
- * SMI access to the internal PHYs. CTRL_0 selects the PHY, CTRL_1 carries
- * the command (devad/register/read-write), CTRL_2 returns read data and
- * CTRL_3 holds write data.
- */
-#define RTL837X_SMI_PHY_CTRL_0_REG                      0x6438
-#define RTL837X_SMI_PHY_CTRL_1_REG                      0x643C
-#define   RTL837X_SMI_PHY_CTRL_1_FAIL_MASK              GENMASK(26, 24)
-#define   RTL837X_SMI_PHY_CTRL_1_DEVAD_MASK             GENMASK(23, 19)
-#define   RTL837X_SMI_PHY_CTRL_1_REG_MASK               GENMASK(18, 3)
-#define   RTL837X_SMI_PHY_CTRL_1_WR_MASK                BIT(2)
-#define   RTL837X_SMI_PHY_CTRL_1_TYPE_MASK              BIT(1)
-#define   RTL837X_SMI_PHY_CTRL_1_TRIGGER_MASK           BIT(0)
-#define RTL837X_SMI_PHY_CTRL_2_REG                      0x6440
-#define   RTL837X_SMI_PHY_CTRL_2_DATA_MASK              GENMASK(15, 0)
-#define RTL837X_SMI_PHY_CTRL_3_REG                      0x6444
-#define   RTL837X_SMI_PHY_CTRL_3_DATA_MASK              GENMASK(15, 0)
+/* Internal PHY SMI access: CTRL0 selects the port, CTRL1 the command. */
+#define RTL837X_PHY_INDIRECT_ACCESS_CTRL0_REG               0x6438
+#define   RTL837X_PHY_INDIRECT_ACCESS_CTRL0_PORT_BRD_MASK   BIT(9)
+#define   RTL837X_PHY_INDIRECT_ACCESS_CTRL0_PORT_MASK       GENMASK(8, 0)
+#define RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG                      0x643C
+#define   RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK              GENMASK(26, 24)
+#define   RTL837X_PHY_INDIRECT_ACCESS_CTRL1_DEVAD_MASK             GENMASK(23, 19)
+#define   RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG_MASK               GENMASK(18, 3)
+#define   RTL837X_PHY_INDIRECT_ACCESS_CTRL1_WR_MASK                BIT(2)
+#define   RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TYPE_MASK              BIT(1)
+#define   RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK           BIT(0)
+#define RTL837X_INDIRECT_ACCESS_READ_DATA_REG  0x6440
+#define RTL837X_INDIRECT_ACCESS_WRITE_DATA_REG 0x6444
 
 /*
  * Internal PHY OCP access, used for the vendor MMD registers that are not
@@ -56,7 +52,6 @@
 #define   RTL837X_PHY_OCP_CTRL_WR_MASK                  BIT(1)
 #define   RTL837X_PHY_OCP_CTRL_TRIGGER_MASK             BIT(0)
 #define RTL837X_PHY_OCP_READ_DATA_REG                   0xBCC
-#define   RTL837X_PHY_OCP_READ_DATA_MASK                GENMASK(15, 0)
 #define RTL837X_PHY_OCP_WRITE_DATA_REG                  0xBD0
 
 /** ================================================= **/
@@ -114,7 +109,7 @@ int rtl837x_phy_read_ocp(struct realtek_priv *priv, u16 phy, int regnum, u16 *pv
 			  &tmp);
 	if (ret)
 		goto out;
-	*pval = FIELD_GET(RTL837X_PHY_OCP_READ_DATA_MASK, tmp);
+	*pval = (u16)tmp;
 out:
 	mutex_unlock(&priv->map_lock);
 	return ret;
@@ -175,29 +170,28 @@ int rtl837x_phy_read_c45(struct realtek_priv *priv, int phy, int devad, int regn
 
 	mutex_lock(&priv->map_lock);
 
-	ret = regmap_update_bits(priv->map_nolock, RTL837X_SMI_PHY_CTRL_3_REG,
-				 RTL837X_SMI_PHY_CTRL_3_DATA_MASK,
-				 FIELD_PREP(RTL837X_SMI_PHY_CTRL_3_DATA_MASK,
-					    phy));
+	ret = regmap_write(priv->map_nolock,
+			   RTL837X_INDIRECT_ACCESS_WRITE_DATA_REG,
+			   phy);
 	if (ret)
 		goto out;
 
-	tmp = FIELD_PREP(RTL837X_SMI_PHY_CTRL_1_DEVAD_MASK, devad) |
-		FIELD_PREP(RTL837X_SMI_PHY_CTRL_1_REG_MASK, regnum) |
-		FIELD_PREP(RTL837X_SMI_PHY_CTRL_1_WR_MASK, 0) |
-		FIELD_PREP(RTL837X_SMI_PHY_CTRL_1_TYPE_MASK, 1) |
-		FIELD_PREP(RTL837X_SMI_PHY_CTRL_1_TRIGGER_MASK, 1);
+	tmp = FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_DEVAD_MASK, devad) |
+		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG_MASK, regnum) |
+		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_WR_MASK, 0) |
+		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TYPE_MASK, 1) |
+		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK, 1);
 
-	ret = regmap_write(priv->map_nolock, RTL837X_SMI_PHY_CTRL_1_REG, tmp);
+	ret = regmap_write(priv->map_nolock, RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG, tmp);
 	if (ret)
 		goto out;
 
 	ret = regmap_read_poll_timeout(priv->map_nolock,
-				       RTL837X_SMI_PHY_CTRL_1_REG, tmp,
-				       !(tmp & (RTL837X_SMI_PHY_CTRL_1_TRIGGER_MASK |
-						RTL837X_SMI_PHY_CTRL_1_FAIL_MASK)),
+				       RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG, tmp,
+				       !(tmp & (RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK |
+						RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK)),
 				       0, 1000);
-	if (tmp & RTL837X_SMI_PHY_CTRL_1_FAIL_MASK) {
+	if (tmp & RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK) {
 		ret = -EIO;
 		goto out;
 	}
@@ -205,11 +199,11 @@ int rtl837x_phy_read_c45(struct realtek_priv *priv, int phy, int devad, int regn
 	if (ret)
 		goto out;
 
-	ret = regmap_read(priv->map_nolock, RTL837X_SMI_PHY_CTRL_2_REG, &tmp);
+	ret = regmap_read(priv->map_nolock, RTL837X_INDIRECT_ACCESS_READ_DATA_REG, &tmp);
 	if (ret)
 		goto out;
 
-	*pval = FIELD_GET(RTL837X_SMI_PHY_CTRL_2_DATA_MASK, tmp);
+	*pval = (u16)tmp;
 out:
 	mutex_unlock(&priv->map_lock);
 	return ret;
@@ -222,33 +216,32 @@ int rtl837x_phys_write_c45(struct realtek_priv *priv, u16 phy_mask, int devad, i
 
 	mutex_lock(&priv->map_lock);
 
-	ret = regmap_write(priv->map_nolock, RTL837X_SMI_PHY_CTRL_0_REG, phy_mask);
+	ret = regmap_write(priv->map_nolock, RTL837X_PHY_INDIRECT_ACCESS_CTRL0_REG, phy_mask);
 	if (ret)
 		goto out;
 
-	ret = regmap_update_bits(priv->map_nolock, RTL837X_SMI_PHY_CTRL_3_REG,
-				 RTL837X_SMI_PHY_CTRL_3_DATA_MASK,
-				 FIELD_PREP(RTL837X_SMI_PHY_CTRL_3_DATA_MASK,
-					    val));
+	ret = regmap_write(priv->map_nolock,
+			   RTL837X_INDIRECT_ACCESS_WRITE_DATA_REG,
+			   val);
 	if (ret)
 		goto out;
 
-	tmp = FIELD_PREP(RTL837X_SMI_PHY_CTRL_1_DEVAD_MASK, devad) |
-		FIELD_PREP(RTL837X_SMI_PHY_CTRL_1_REG_MASK, regnum) |
-		FIELD_PREP(RTL837X_SMI_PHY_CTRL_1_WR_MASK, 1) |
-		FIELD_PREP(RTL837X_SMI_PHY_CTRL_1_TYPE_MASK, 1) |
-		FIELD_PREP(RTL837X_SMI_PHY_CTRL_1_TRIGGER_MASK, 1);
+	tmp =   FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_DEVAD_MASK, devad) |
+		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG_MASK, regnum) |
+		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_WR_MASK, 1) |
+		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TYPE_MASK, 1) |
+		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK, 1);
 
-	ret = regmap_write(priv->map_nolock, RTL837X_SMI_PHY_CTRL_1_REG, tmp);
+	ret = regmap_write(priv->map_nolock, RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG, tmp);
 	if (ret)
 		goto out;
 
 	ret = regmap_read_poll_timeout(priv->map_nolock,
-				       RTL837X_SMI_PHY_CTRL_1_REG, tmp,
-				       !(tmp & (RTL837X_SMI_PHY_CTRL_1_TRIGGER_MASK |
-						RTL837X_SMI_PHY_CTRL_1_FAIL_MASK)),
+				       RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG, tmp,
+				       !(tmp & (RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK |
+						RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK)),
 				       0, 1000);
-	if (tmp & RTL837X_SMI_PHY_CTRL_1_FAIL_MASK) {
+	if (tmp & RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK) {
 		ret = -EIO;
 		goto out;
 	}
@@ -306,30 +299,30 @@ int rtl837x_sds_reg_read(struct realtek_priv *priv, u8 sds_idx, u16 sds_page,
 	mutex_lock(&priv->map_lock);
 
 	ret = regmap_read_poll_timeout(priv->map_nolock,
-				       RTL837X_SDS_INDACS_CMD_REG, tmp,
-				       !(tmp & RTL837X_SDS_INDACS_CMD_TRIGGER_MASK),
+				       RTL837X_SDS_INDIRECT_ACCESS_CMD_REG, tmp,
+				       !(tmp & RTL837X_SDS_INDIRECT_ACCESS_CMD_TRIGGER_MASK),
 				       0, 1000);
 	if (ret)
 		goto out;
 
-	tmp = FIELD_PREP(RTL837X_SDS_INDACS_CMD_INDEX_MASK, sds_idx) |
-	      FIELD_PREP(RTL837X_SDS_INDACS_CMD_PAGE_MASK, sds_page) |
-	      FIELD_PREP(RTL837X_SDS_INDACS_CMD_REGAD_MASK, sds_reg) |
-	      FIELD_PREP(RTL837X_SDS_INDACS_CMD_WR_MASK, 0) |
-	      FIELD_PREP(RTL837X_SDS_INDACS_CMD_TRIGGER_MASK, 1);
+	tmp = FIELD_PREP(RTL837X_SDS_INDIRECT_ACCESS_CMD_INDEX_MASK, sds_idx) |
+	      FIELD_PREP(RTL837X_SDS_INDIRECT_ACCESS_CMD_PAGE_MASK, sds_page) |
+	      FIELD_PREP(RTL837X_SDS_INDIRECT_ACCESS_CMD_REGAD_MASK, sds_reg) |
+	      FIELD_PREP(RTL837X_SDS_INDIRECT_ACCESS_CMD_WR_MASK, 0) |
+	      FIELD_PREP(RTL837X_SDS_INDIRECT_ACCESS_CMD_TRIGGER_MASK, 1);
 
-	ret = regmap_write(priv->map_nolock, RTL837X_SDS_INDACS_CMD_REG, tmp);
+	ret = regmap_write(priv->map_nolock, RTL837X_SDS_INDIRECT_ACCESS_CMD_REG, tmp);
 	if (ret)
 		goto out;
 
 	ret = regmap_read_poll_timeout(priv->map_nolock,
-				       RTL837X_SDS_INDACS_CMD_REG, tmp,
-				       !(tmp & RTL837X_SDS_INDACS_CMD_TRIGGER_MASK),
+				       RTL837X_SDS_INDIRECT_ACCESS_CMD_REG, tmp,
+				       !(tmp & RTL837X_SDS_INDIRECT_ACCESS_CMD_TRIGGER_MASK),
 				       0, 1000);
 	if (ret)
 		goto out;
 
-	ret = regmap_read(priv->map_nolock, RTL837X_SDS_INDACS_ADR_REG, &val);
+	ret = regmap_read(priv->map_nolock, RTL837X_SDS_INDIRECT_ACCESS_READ_DATA_REG, &val);
 	if (ret)
 		goto out;
 
@@ -348,29 +341,29 @@ int rtl837x_sds_reg_write(struct realtek_priv *priv, u8 sds_idx, u16 sds_page,
 	mutex_lock(&priv->map_lock);
 
 	ret = regmap_read_poll_timeout(priv->map_nolock,
-				       RTL837X_SDS_INDACS_CMD_REG, tmp,
-				       !(tmp & RTL837X_SDS_INDACS_CMD_TRIGGER_MASK),
+				       RTL837X_SDS_INDIRECT_ACCESS_CMD_REG, tmp,
+				       !(tmp & RTL837X_SDS_INDIRECT_ACCESS_CMD_TRIGGER_MASK),
 				       10, 10000);
 	if (ret)
 		goto out;
 
-	ret = regmap_write(priv->map_nolock, RTL837X_SDS_INDACS_DATA_REG, data);
+	ret = regmap_write(priv->map_nolock, RTL837X_SDS_INDIRECT_ACCESS_WRITE_DATA_REG, data);
 	if (ret)
 		goto out;
 
-	tmp = FIELD_PREP(RTL837X_SDS_INDACS_CMD_INDEX_MASK, sds_idx) |
-	      FIELD_PREP(RTL837X_SDS_INDACS_CMD_PAGE_MASK, sds_page) |
-	      FIELD_PREP(RTL837X_SDS_INDACS_CMD_REGAD_MASK, sds_reg) |
-	      FIELD_PREP(RTL837X_SDS_INDACS_CMD_WR_MASK, 1) |
-	      FIELD_PREP(RTL837X_SDS_INDACS_CMD_TRIGGER_MASK, 1);
+	tmp = FIELD_PREP(RTL837X_SDS_INDIRECT_ACCESS_CMD_INDEX_MASK, sds_idx) |
+	      FIELD_PREP(RTL837X_SDS_INDIRECT_ACCESS_CMD_PAGE_MASK, sds_page) |
+	      FIELD_PREP(RTL837X_SDS_INDIRECT_ACCESS_CMD_REGAD_MASK, sds_reg) |
+	      FIELD_PREP(RTL837X_SDS_INDIRECT_ACCESS_CMD_WR_MASK, 1) |
+	      FIELD_PREP(RTL837X_SDS_INDIRECT_ACCESS_CMD_TRIGGER_MASK, 1);
 
-	ret = regmap_write(priv->map_nolock, RTL837X_SDS_INDACS_CMD_REG, tmp);
+	ret = regmap_write(priv->map_nolock, RTL837X_SDS_INDIRECT_ACCESS_CMD_REG, tmp);
 	if (ret)
 		goto out;
 
 	ret = regmap_read_poll_timeout(priv->map_nolock,
-				       RTL837X_SDS_INDACS_CMD_REG, tmp,
-				       !(tmp & RTL837X_SDS_INDACS_CMD_TRIGGER_MASK),
+				       RTL837X_SDS_INDIRECT_ACCESS_CMD_REG, tmp,
+				       !(tmp & RTL837X_SDS_INDIRECT_ACCESS_CMD_TRIGGER_MASK),
 				       10, 10000);
 	if (ret)
 		goto out;
