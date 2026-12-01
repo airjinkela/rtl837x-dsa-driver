@@ -1439,6 +1439,7 @@ static int rtl8372n_tag_8021q_vlan_del(struct dsa_switch *ds, int port,
 	return 0;
 }
 
+/* TODO: fail rollback */
 static int rtl8372n_change_tag_protocol(struct dsa_switch *ds,
 					enum dsa_tag_protocol proto)
 {
@@ -1447,19 +1448,28 @@ static int rtl8372n_change_tag_protocol(struct dsa_switch *ds,
 
 	dev_dbg(priv->dev, "[%s]: proto: %d\n", __func__, proto);
 
-	switch (proto) {
+	switch (priv->tag_proto) {
 	case DSA_TAG_PROTO_MXL862_8021Q:
+		ret = rtl8372n_teardown_tag_8021q(ds);
+		if (ret)
+			return ret;
+		break;
+	case DSA_TAG_PROTO_RTL8_4:
 		ret = rtl8372n_teardown_tag_rtl(ds);
 		if (ret)
 			return ret;
+		break;
+	default:
+		break;
+	}
+
+	switch (proto) {
+	case DSA_TAG_PROTO_MXL862_8021Q:
 		ret = rtl8372n_set_tag_8021q(ds);
 		if (ret)
 			return ret;
 		break;
 	case DSA_TAG_PROTO_RTL8_4:
-		ret = rtl8372n_teardown_tag_8021q(ds);
-		if (ret)
-			return ret;
 		ret = rtl8372n_set_tag_rtl(ds);
 		if (ret)
 			return ret;
@@ -1745,6 +1755,11 @@ undo_transparent:
 }
 
 /*
+ * We can utilize the TRAP functionality of the rtl8_4 tag to redirect BPDU
+ * frames to the CPU. This process attaches an rtk8_4 DSA tag to the frames,
+ * and we must implement special handling for this tag within the DSA tag
+ * receive (rcv) function.
+ *
  * The well-known bridge group address 01:80:C2:00:00:00 is treated by the
  * hardware as an ordinary L2 multicast address, so BPDUs received on one port
  * are flooded to every other member port of the bridge instead of being
