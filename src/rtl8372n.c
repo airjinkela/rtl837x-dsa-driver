@@ -2256,7 +2256,7 @@ rtl8372n_port_fdb_add(struct dsa_switch *ds, int port,
 		 * VLAN ID.
 		 * We need add the correct fdb entry
 		 */
-		if (vid == 0) {
+		if (!vid) {
 			struct dsa_port *dp;
 
 			dsa_switch_for_each_user_port(dp, ds) {
@@ -2267,16 +2267,16 @@ rtl8372n_port_fdb_add(struct dsa_switch *ds, int port,
 				if (ret)
 					return ret;
 			}
-		} else {
-			ret = rtl8372n_port_fdb_static_add(priv, port, addr,
-							   vid);
-			if (ret)
-				return ret;
+			return 0;
 		}
-	} else {
-		return rtl8372n_port_fdb_static_add(priv, port, addr, vid);
 	}
-	return 0;
+
+	if (db.type == DSA_DB_PORT && is_8021q_tag(priv->tag_proto)) {
+		if (!vid)
+			vid = dsa_tag_8021q_standalone_vid(db.dp);
+	}
+
+	return rtl8372n_port_fdb_static_add(priv, port, addr, vid);
 }
 
 static int
@@ -2294,7 +2294,7 @@ rtl8372n_port_fdb_del(struct dsa_switch *ds, int port,
 		return 0;
 
 	if (db.type == DSA_DB_BRIDGE && is_8021q_tag(priv->tag_proto)) {
-		if (vid == 0) {
+		if (!vid) {
 			struct dsa_port *dp;
 
 			dsa_switch_for_each_user_port(dp, ds) {
@@ -2305,13 +2305,16 @@ rtl8372n_port_fdb_del(struct dsa_switch *ds, int port,
 				if (ret)
 					return ret;
 			}
-		} else {
-			return rtl8372n_port_fdb_static_del(priv, addr, vid);
+			return 0;
 		}
-	} else {
-		return rtl8372n_port_fdb_static_del(priv, addr, vid);
 	}
-	return 0;
+
+	if (db.type == DSA_DB_PORT && is_8021q_tag(priv->tag_proto)) {
+		if (!vid)
+			vid = dsa_tag_8021q_standalone_vid(db.dp);
+	}
+
+	return rtl8372n_port_fdb_static_del(priv, addr, vid);
 }
 
 static int
@@ -3143,6 +3146,9 @@ static int rtl8372n_setup(struct dsa_switch *ds)
 		dev_err(priv->dev, "rtl8372n_setup_mdio Fail, error:%d\n", ret);
 		return ret;
 	}
+
+	ds->fdb_isolation = true;
+	ds->assisted_learning_on_cpu_port = true;
 
 	// Reset vlan table
 	ret = rtl837x_reg_bits_write(priv, RTL837X_VLAN_CTRL_REG,
