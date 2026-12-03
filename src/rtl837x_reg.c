@@ -76,79 +76,90 @@ int rtl837x_reg_bits_write(struct realtek_priv *priv, u32 reg, u32 mask, u32 val
 	return regmap_update_bits(priv->map, reg, mask, (val << __ffs(mask)) & mask);
 }
 
-int rtl837x_phy_read_ocp(struct realtek_priv *priv, u16 phy, int regnum, u16 *pval)
+static int __rtl837x_phy_read_ocp(struct realtek_priv *priv, u16 phy, int regnum, u16 *pval)
 {
 	int ret;
 	u32 tmp;
 
-	mutex_lock(&priv->map_lock);
-
 	tmp = FIELD_PREP(RTL837X_PHY_OCP_CTRL_ADDR_MASK, regnum) |
-		  FIELD_PREP(RTL837X_PHY_OCP_CTRL_PHYADDR_MASK, phy) |
-		  FIELD_PREP(RTL837X_PHY_OCP_CTRL_WR_MASK, 0) |
-		  FIELD_PREP(RTL837X_PHY_OCP_CTRL_TRIGGER_MASK, 1);
+	      FIELD_PREP(RTL837X_PHY_OCP_CTRL_PHYADDR_MASK, phy) |
+	      FIELD_PREP(RTL837X_PHY_OCP_CTRL_WR_MASK, 0) |
+	      FIELD_PREP(RTL837X_PHY_OCP_CTRL_TRIGGER_MASK, 1);
 
 	ret = regmap_write(priv->map_nolock, RTL837X_PHY_OCP_CTRL_REG, tmp);
 	if (ret)
-		goto out;
+		return ret;
 
 	ret = regmap_read_poll_timeout(priv->map_nolock,
 				       RTL837X_PHY_OCP_CTRL_REG, tmp,
-				       !(tmp & (RTL837X_PHY_OCP_CTRL_TRIGGER_MASK |
-						RTL837X_PHY_OCP_CTRL_FAIL_MASK)),
+				       (!(tmp & RTL837X_PHY_OCP_CTRL_TRIGGER_MASK) ||
+					 (tmp & RTL837X_PHY_OCP_CTRL_FAIL_MASK)),
 				       0, 1000);
-	if (tmp & RTL837X_PHY_OCP_CTRL_FAIL_MASK) {
-		ret = -EIO;
-		goto out;
-	}
 
 	if (ret)
-		goto out;
+		return ret;
+	if (tmp & RTL837X_PHY_OCP_CTRL_FAIL_MASK)
+		return -EIO;
 
 	ret = regmap_read(priv->map_nolock, RTL837X_PHY_OCP_READ_DATA_REG,
 			  &tmp);
 	if (ret)
-		goto out;
+		return ret;
 	*pval = (u16)tmp;
-out:
+	return 0;
+}
+
+static int __rtl837x_phy_write_ocp(struct realtek_priv *priv, u16 phy, int regnum, u16 val)
+{
+	int ret;
+	u32 tmp;
+
+	ret = regmap_write(priv->map_nolock, RTL837X_PHY_OCP_WRITE_DATA_REG, val);
+	if (ret)
+		return ret;
+
+	tmp = FIELD_PREP(RTL837X_PHY_OCP_CTRL_ADDR_MASK, regnum) |
+	      FIELD_PREP(RTL837X_PHY_OCP_CTRL_PHYADDR_MASK, phy) |
+	      FIELD_PREP(RTL837X_PHY_OCP_CTRL_WR_MASK, 1) |
+	      FIELD_PREP(RTL837X_PHY_OCP_CTRL_TRIGGER_MASK, 1);
+
+	ret = regmap_write(priv->map_nolock, RTL837X_PHY_OCP_CTRL_REG, tmp);
+	if (ret)
+		return ret;
+
+	ret = regmap_read_poll_timeout(priv->map_nolock,
+				       RTL837X_PHY_OCP_CTRL_REG, tmp,
+				       (!(tmp & RTL837X_PHY_OCP_CTRL_TRIGGER_MASK) ||
+					 (tmp & RTL837X_PHY_OCP_CTRL_FAIL_MASK)),
+				       0, 1000);
+
+	if (ret)
+		return ret;
+	if (tmp & RTL837X_PHY_OCP_CTRL_FAIL_MASK)
+		return -EIO;
+
+	return 0;
+}
+
+int rtl837x_phy_read_ocp(struct realtek_priv *priv, u16 phy, int regnum, u16 *pval)
+{
+	int ret;
+
+	mutex_lock(&priv->map_lock);
+	ret = __rtl837x_phy_read_ocp(priv, phy, regnum, pval);
 	mutex_unlock(&priv->map_lock);
+
 	return ret;
 }
 
 int rtl837x_phy_write_ocp(struct realtek_priv *priv, u16 phy, int regnum, u16 val)
 {
 	int ret;
-	u32 tmp;
 
 	mutex_lock(&priv->map_lock);
-
-	ret = regmap_write(priv->map_nolock, RTL837X_PHY_OCP_WRITE_DATA_REG, val);
-	if (ret)
-		goto out;
-
-	tmp = FIELD_PREP(RTL837X_PHY_OCP_CTRL_ADDR_MASK, regnum) |
-		  FIELD_PREP(RTL837X_PHY_OCP_CTRL_PHYADDR_MASK, phy) |
-		  FIELD_PREP(RTL837X_PHY_OCP_CTRL_WR_MASK, 1) |
-		  FIELD_PREP(RTL837X_PHY_OCP_CTRL_TRIGGER_MASK, 1);
-
-	ret = regmap_write(priv->map_nolock, RTL837X_PHY_OCP_CTRL_REG, tmp);
-	if (ret)
-		goto out;
-
-	ret = regmap_read_poll_timeout(priv->map_nolock,
-				       RTL837X_PHY_OCP_CTRL_REG, tmp,
-				       !(tmp & (RTL837X_PHY_OCP_CTRL_TRIGGER_MASK |
-						RTL837X_PHY_OCP_CTRL_FAIL_MASK)),
-				       0, 1000);
-	if (tmp & RTL837X_PHY_OCP_CTRL_FAIL_MASK) {
-		ret = -EIO;
-		goto out;
-	}
-
-	if (ret)
-		goto out;
-out:
+	ret = __rtl837x_phy_write_ocp(priv, phy, regnum, val);
 	mutex_unlock(&priv->map_lock);
+
 	return ret;
 }
 
@@ -163,131 +174,120 @@ int rtl837x_phy_write_c22(struct realtek_priv *priv, u16 phy, int regnum, u16 va
 	return rtl837x_phy_write_ocp(priv, phy, 0xA400 + (regnum * 2), val);
 }
 
-int rtl837x_phy_read_c45(struct realtek_priv *priv, int phy, int devad, int regnum, u16 *pval)
+static int __rtl837x_phy_read_c45(struct realtek_priv *priv, int phy, int devad,
+			   int regnum, u16 *pval)
 {
 	int ret;
 	u32 tmp;
-
-	mutex_lock(&priv->map_lock);
 
 	ret = regmap_write(priv->map_nolock,
 			   RTL837X_INDIRECT_ACCESS_WRITE_DATA_REG,
 			   phy);
 	if (ret)
-		goto out;
+		return ret;
 
 	tmp = FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_DEVAD_MASK, devad) |
-		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG_MASK, regnum) |
-		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_WR_MASK, 0) |
-		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TYPE_MASK, 1) |
-		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK, 1);
+	      FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG_MASK, regnum) |
+	      FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_WR_MASK, 0) |
+	      FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TYPE_MASK, 1) |
+	      FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK, 1);
 
 	ret = regmap_write(priv->map_nolock, RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG, tmp);
 	if (ret)
-		goto out;
+		return ret;
 
 	ret = regmap_read_poll_timeout(priv->map_nolock,
 				       RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG, tmp,
-				       !(tmp & (RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK |
-						RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK)),
+				       (!(tmp & RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK) ||
+					(tmp & RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK)),
 				       0, 1000);
-	if (tmp & RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK) {
-		ret = -EIO;
-		goto out;
-	}
 
 	if (ret)
-		goto out;
+		return ret;
+	if (tmp & RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK)
+		return -EIO;
 
-	ret = regmap_read(priv->map_nolock, RTL837X_INDIRECT_ACCESS_READ_DATA_REG, &tmp);
+	ret = regmap_read(priv->map_nolock, RTL837X_INDIRECT_ACCESS_READ_DATA_REG,
+			  &tmp);
 	if (ret)
-		goto out;
-
+		return ret;
 	*pval = (u16)tmp;
-out:
+	return 0;
+}
+
+static int __rtl837x_phys_write_c45(struct realtek_priv *priv, u16 phy_mask, int devad,
+			     int regnum, u16 val)
+{
+	int ret;
+	u32 tmp;
+
+	ret = regmap_write(priv->map_nolock, RTL837X_PHY_INDIRECT_ACCESS_CTRL0_REG,
+			   phy_mask);
+	if (ret)
+		return ret;
+
+	ret = regmap_write(priv->map_nolock,
+			   RTL837X_INDIRECT_ACCESS_WRITE_DATA_REG,
+			   val);
+	if (ret)
+		return ret;
+
+	tmp = FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_DEVAD_MASK, devad) |
+	      FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG_MASK, regnum) |
+	      FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_WR_MASK, 1) |
+	      FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TYPE_MASK, 1) |
+	      FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK, 1);
+
+	ret = regmap_write(priv->map_nolock, RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG, tmp);
+	if (ret)
+		return ret;
+
+	ret = regmap_read_poll_timeout(priv->map_nolock,
+				       RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG, tmp,
+				       (!(tmp & RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK) ||
+					(tmp & RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK)),
+				       0, 1000);
+
+	if (ret)
+		return ret;
+	if (tmp & RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK)
+		return -EIO;
+
+	return 0;
+}
+
+int rtl837x_phy_read_c45(struct realtek_priv *priv, int phy, int devad, int regnum, u16 *pval)
+{
+	int ret;
+
+	mutex_lock(&priv->map_lock);
+	ret = __rtl837x_phy_read_c45(priv, phy, devad, regnum, pval);
 	mutex_unlock(&priv->map_lock);
+
 	return ret;
 }
 
 int rtl837x_phys_write_c45(struct realtek_priv *priv, u16 phy_mask, int devad, int regnum, u16 val)
 {
 	int ret;
-	u32 tmp;
 
 	mutex_lock(&priv->map_lock);
-
-	ret = regmap_write(priv->map_nolock, RTL837X_PHY_INDIRECT_ACCESS_CTRL0_REG, phy_mask);
-	if (ret)
-		goto out;
-
-	ret = regmap_write(priv->map_nolock,
-			   RTL837X_INDIRECT_ACCESS_WRITE_DATA_REG,
-			   val);
-	if (ret)
-		goto out;
-
-	tmp =   FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_DEVAD_MASK, devad) |
-		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG_MASK, regnum) |
-		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_WR_MASK, 1) |
-		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TYPE_MASK, 1) |
-		FIELD_PREP(RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK, 1);
-
-	ret = regmap_write(priv->map_nolock, RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG, tmp);
-	if (ret)
-		goto out;
-
-	ret = regmap_read_poll_timeout(priv->map_nolock,
-				       RTL837X_PHY_INDIRECT_ACCESS_CTRL1_REG, tmp,
-				       !(tmp & (RTL837X_PHY_INDIRECT_ACCESS_CTRL1_TRIGGER_MASK |
-						RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK)),
-				       0, 1000);
-	if (tmp & RTL837X_PHY_INDIRECT_ACCESS_CTRL1_FAIL_MASK) {
-		ret = -EIO;
-		goto out;
-	}
-
-	if (ret)
-		goto out;
-
-out:
+	ret = __rtl837x_phys_write_c45(priv, phy_mask, devad, regnum, val);
 	mutex_unlock(&priv->map_lock);
+
 	return ret;
 }
 
 int rtl837x_phy_write_c45(struct realtek_priv *priv, int phy, int devad,
 			  int regnum, u16 val)
 {
-	return rtl837x_phys_write_c45(priv, BIT(phy), devad, regnum, val);
-}
-
-int rtl837x_phy_bits_read_c45(struct realtek_priv *priv, int phy, int devad,
-			      int regnum, u16 mask, u16 *pdata)
-{
 	int ret;
-	u16 val;
 
-	ret = rtl837x_phy_read_c45(priv, phy, devad, regnum, &val);
-	if (ret)
-		return ret;
+	mutex_lock(&priv->map_lock);
+	ret = __rtl837x_phys_write_c45(priv,  BIT(phy), devad, regnum, val);
+	mutex_unlock(&priv->map_lock);
 
-	*pdata = (val & mask) >> __ffs(mask);
-	return 0;
-}
-
-int rtl837x_phy_bits_write_c45(struct realtek_priv *priv, int phy, int devad,
-			       int regnum, u16 mask, u16 data)
-{
-	int ret;
-	u16 val;
-
-	ret = rtl837x_phy_read_c45(priv, phy, devad, regnum, &val);
-	if (ret)
-		return ret;
-
-	val &= ~mask;
-	val |= (data << __ffs(mask)) & mask;
-
-	return rtl837x_phy_write_c45(priv, phy, devad, regnum, val);
+	return ret;
 }
 
 int rtl837x_sds_reg_read(struct realtek_priv *priv, u8 sds_idx, u16 sds_page,

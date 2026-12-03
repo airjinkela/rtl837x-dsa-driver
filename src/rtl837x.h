@@ -141,10 +141,6 @@ int rtl837x_phys_write_c45(struct realtek_priv *priv, u16 phy_mask, int devad,
 			   int regnum, u16 val);
 int rtl837x_phy_write_c45(struct realtek_priv *priv, int phy, int devad,
 			  int regnum, u16 val);
-int rtl837x_phy_bits_read_c45(struct realtek_priv *priv, int phy, int devad,
-			      int regnum, u16 mask, u16 *pdata);
-int rtl837x_phy_bits_write_c45(struct realtek_priv *priv, int phy, int devad,
-			       int regnum, u16 mask, u16 data);
 
 int rtl837x_sds_reg_read(struct realtek_priv *priv, u8 sds_idx, u16 sds_page,
 			 u16 sds_reg, u16 *pdata);
