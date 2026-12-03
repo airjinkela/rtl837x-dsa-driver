@@ -60,8 +60,7 @@ int rtl837x_ita_execute(struct realtek_priv *priv, enum rtl837x_table table,
 				write_data = true;
 				break;
 			default:
-				ret = -EINVAL;
-				goto out;
+				return -EINVAL;
 			}
 		} else if (opera == RTL837X_TABLE_OPERA_DELETE) {
 			cmd |= FIELD_PREP(RTL837X_TABLE_CTRL_ADDR_MASK, *addr);
