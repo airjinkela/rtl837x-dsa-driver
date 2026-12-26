@@ -2677,17 +2677,36 @@ static int rtl8372n_mdio_phy_write_c22(struct mii_bus *bus, int addr, int regnum
 
 static int rtl8372n_mdio_phy_read_c45(struct mii_bus *bus, int addr, int devad, int regnum)
 {
+	struct rtl837x_chip_info *chip_info;
 	struct rtl8372n *chip_data;
 	struct realtek_priv *priv = bus->priv;
+	u32 val32;
 	int port;
 	u16 val;
 	int ret;
 
 	chip_data = priv->chip_data;
 	port = chip_data->mdio_addr_port[addr];
+	chip_info = chip_data->chip_info;
 
 	if (port < 0)
 		return -ENODEV;
+
+	/* Some of the RTL8372/3(N) internal PHY registers cannot be accessed
+	 * through the INDIRECT method; they are mapped to the RTL8372/3(N)
+	 * register addresses, so we need some special workarounds to access
+	 * these registers.
+	 */
+	if (chip_info->port_feature[port] & RTL837X_PORT_FEATURE_INTERNAL) {
+		if (devad == MDIO_MMD_VEND1 &&
+		    (regnum == RTL837X_PHY_TX_POLARITY_REG ||
+		     regnum == RTL837X_PHY_MDI_REVERSE_REG)){
+			ret = regmap_read(priv->map, regnum, &val32);
+			if (ret)
+				return ret;
+			return val32 & 0xffff;
+		}
+	}
 
 	ret = priv->ops->phy_read_c45(priv, port, devad, regnum, &val);
 	if (ret)
@@ -2699,15 +2718,30 @@ static int rtl8372n_mdio_phy_read_c45(struct mii_bus *bus, int addr, int devad, 
 static int rtl8372n_mdio_phy_write_c45(struct mii_bus *bus, int addr, int devad,
 				       int regnum, u16 val)
 {
+	struct rtl837x_chip_info *chip_info;
 	struct rtl8372n *chip_data;
 	struct realtek_priv *priv = bus->priv;
 	int port;
 
 	chip_data = priv->chip_data;
 	port = chip_data->mdio_addr_port[addr];
+	chip_info = chip_data->chip_info;
 
 	if (port < 0)
 		return -ENODEV;
+
+	/* Some of the RTL8372/3(N) internal PHY registers cannot be accessed
+	 * through the INDIRECT method; they are mapped to the RTL8372/3(N)
+	 * register addresses, so we need some special workarounds to access
+	 * these registers.
+	 */
+	if (chip_info->port_feature[port] & RTL837X_PORT_FEATURE_INTERNAL) {
+		if (devad == MDIO_MMD_VEND1 &&
+		    (regnum == RTL837X_PHY_TX_POLARITY_REG ||
+		     regnum == RTL837X_PHY_MDI_REVERSE_REG)){
+			return regmap_write(priv->map, regnum, val);
+		}
+	}
 
 	return priv->ops->phy_write_c45(priv, port, devad, regnum, val);
 }
