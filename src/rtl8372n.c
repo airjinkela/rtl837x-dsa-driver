@@ -114,6 +114,9 @@
  */
 #define RTL837X_CPU_CTRL_REG                            0x6720
 #define   RTL837X_CPU_CTRL_INSERTMODE_MASK              GENMASK(11, 10)
+#define    RTL837X_CPU_INSERT_TO_ALL                    0
+#define    RTL837X_CPU_INSERT_TO_TRAPPING               1
+#define    RTL837X_CPU_INSERT_TO_NONE                   2
 #define   RTL837X_CPU_CTRL_EN_MASK                      BIT(1)
 #define RTL837X_EXT_CPU_CTRL_REG                        0x6724
 #define   RTL837X_EXT_CPU_CTRL_PORT_IDX_MASK            GENMASK(3, 0)
@@ -129,21 +132,36 @@
  * VLAN stacking (SVLAN). The switch maps the customer VID of an ingress
  * frame to a service VID, and marks that service VID on the CPU tag.
  */
-#define RTL837X_VS_GLB_CTRL_REG                                 0x6044
-#define RTL837X_VS_UPLINK_PORT_REG                              0x57C0
-#define RTL837X_VS_CTRL_REG                                     0x57C4
-#define   RTL837X_VS_CTRL_SPRISEL_MASK                           GENMASK(4, 3)
-#define   RTL837X_VS_CTRL_UIFSEG_MASK                            BIT(2)
-#define   RTL837X_VS_CTRL_UNTAG_MASK                             GENMASK(1, 0)
-#define RTL837X_VS_PORT_DFLT_SVID_REG(_p)	\
+#define RTL837X_SVLAN_CTRL_REG                                     0x57C4
+#define   RTL837X_SVLAN_CTRL_PRIORITY_REF_MASK                     GENMASK(4, 3)
+#define    RTL837X_SVLAN_CTRL_PRIORITY_REF_INTERNAL                0
+#define    RTL837X_SVLAN_CTRL_PRIORITY_REF_CTAG                    1
+#define    RTL837X_SVLAN_CTRL_PRIORITY_REF_SVLAN                   2
+#define    RTL837X_SVLAN_CTRL_PRIORITY_REF_PORTBASED               3
+#define   RTL837X_SVLAN_CTRL_UNASSIGN_ACTION_MASK                  BIT(2)
+#define    RTL837X_SVLAN_CTRL_UNASSIGN_ACTION_PBSVID               0
+#define    RTL837X_SVLAN_CTRL_UNASSIGN_ACTION_TRAP                 1
+#define   RTL837X_SVLAN_CTRL_UNTAG_ACTION_MASK                     GENMASK(1, 0)
+#define    RTL837X_SVLAN_CTRL_UNTAG_ACTION_DROP                    0
+#define    RTL837X_SVLAN_CTRL_UNTAG_ACTION_TRAP                    1
+#define    RTL837X_SVLAN_CTRL_UNTAG_ACTION_ASSIGN                  2
+
+#define RTL837X_SVLAN_PORT_DFLT_SVID_REG(_p)	\
 	(0x57CC + (((_p) >> 1) << 2))
-#define   RTL837X_VS_PORT_DFLT_SVID_MASK(_p)	\
+#define   RTL837X_SVLAN_PORT_DFLT_SVID_MASK(_p)	\
 	(GENMASK(11, 0) << (((_p) & 0x1) * 12))
-#define RTL837X_SVLAN_TRAP_CTRL_REG                             0x4EC8
+#define RTL837X_SVLAN_TRAP_CTRL_REG                       0x4EC8
+#define   RTL837X_SVLAN_TRAP_CTRL_CPU_TYPE_MASK           GENMASK(17, 16)
+#define    RTL837X_SVLAN_TRAP_CTRL_CPU_TYPE_EXTERNAL      BIT(1)
+#define    RTL837X_SVLAN_TRAP_CTRL_CPU_TYPE_INTERNAL      BIT(0)
+#define   RTL8373_SVLAN_TRAP_CTRL_PRI_MASK                GENMASK(2, 0)
+
+#define RTL837X_SVLAN_TPID_REG                            0x6044
+#define RTL837X_SVLAN_UPLINK_PORT_REG                     0x57C0
 /* Which CPU type the SVLAN trap is reported to: bit0 internal, bit1 external */
-#define   RTL837X_SVLAN_TRAP_CTRL_CPU_TYPE_MASK                  GENMASK(17, 16)
 /* Per-C2SVID entry mapping a customer VID to a service VID */
-#define RTL837X_VLAN_C2S_ENTRY_REG(_i)                          (0x57E0 + (((_i) << 3)))
+#define RTL837X_VLAN_C2S_ENTRY_REG0(_i)   (0x57E0 + (((_i) << 3)))
+#define RTL837X_VLAN_C2S_ENTRY_REG1(_i)   (RTL837X_VLAN_C2S_ENTRY_REG0(_i) + 4)
 
 /* Spanning tree port state, indexed by filtering id (FID) */
 #define RTL837X_MSTI_CTRL_REG(_fid)       (0x5310 + (((_fid) << 2)))
@@ -417,9 +435,7 @@ struct rtl8372n_port {
 };
 
 struct rtl8372n {
-	netdev_features_t csum_feature_backup;
 	bool pvid_enabled[RTL837X_NUM_PORTS];
-	bool dsa_tag_8021q_vid[4096];
 	struct rtl8372n_port ports[RTL837X_NUM_PORTS];
 	const struct rtl837x_chip_info *chip_info;
 	/* MDIO bus address -> switch port, -1 if the address is unused */
@@ -777,8 +793,8 @@ static int rtl8372n_get_mib_counter(struct realtek_priv *priv,
 	int ret;
 
 	tmp = (FIELD_PREP(RTL837X_MIB_CTRL_PORT_IDX_MASK, port) |
-					FIELD_PREP(RTL837X_MIB_CTRL_ID_MASK, mib_id) |
-					FIELD_PREP(RTL837X_MIB_CTRL_BUSY_MASK, 1));
+	       FIELD_PREP(RTL837X_MIB_CTRL_ID_MASK, mib_id) |
+	       FIELD_PREP(RTL837X_MIB_CTRL_BUSY_MASK, 1));
 
 	ret = rtl837x_reg_write(priv, RTL837X_MIB_CTRL_REG, tmp);
 	if (ret)
@@ -1125,15 +1141,12 @@ static int of_extra_init(struct dsa_switch *ds)
 
 static int rtl8372n_set_tag_rtl(struct dsa_switch *ds)
 {
-	struct net_device *master_dev = NULL;
 	struct dsa_port *dp, *cpu_dp = NULL;
-	struct rtl8372n *chip_data;
 	struct realtek_priv *priv = ds->priv;
+	u32 val;
 	int ret;
 
-	chip_data = priv->chip_data;
-
-	// Only support one CPU port
+	// Only support one CPU port to recv frame
 	dsa_switch_for_each_cpu_port(dp, ds) {
 		cpu_dp = dp;
 		break;
@@ -1142,105 +1155,49 @@ static int rtl8372n_set_tag_rtl(struct dsa_switch *ds)
 	if (!cpu_dp)
 		return -ENODEV;
 
-	master_dev = cpu_dp->conduit;
-
-	if (!master_dev) {
-		dev_err(priv->dev, "Cannot get master netdev from cpu port\n");
-		return -ENODEV;
-	}
-
-	// Set external CPU DSA tag insert mode
-	/*
-	 *	CPU_INSERT_TO_ALL = 0,
-	 *	CPU_INSERT_TO_TRAPPING,
-	 *	CPU_INSERT_TO_NONE,
-	 *	CPU_INSERT_END
-	 */
-	ret = rtl837x_reg_bits_write(priv, RTL837X_CPU_CTRL_REG,
-				     RTL837X_CPU_CTRL_INSERTMODE_MASK, 0
-			);
+	// Add cpu ports to RTL8_4 TAG aware port
+	ret = regmap_set_bits(priv->map, RTL837X_CPU_TAG_AWARE_CTRL_REG, dsa_cpu_ports(ds));
 	if (ret)
 		return ret;
 
 	// Set external CPU port
-	ret = rtl837x_reg_bits_write(priv, RTL837X_EXT_CPU_CTRL_REG,
-				     RTL837X_EXT_CPU_CTRL_PORT_IDX_MASK, cpu_dp->index
-			);
+	ret = regmap_write_bits(priv->map, RTL837X_EXT_CPU_CTRL_REG,
+				RTL837X_EXT_CPU_CTRL_PORT_IDX_MASK,
+				FIELD_PREP(RTL837X_EXT_CPU_CTRL_PORT_IDX_MASK, cpu_dp->index));
 	if (ret)
 		return ret;
 
-	// Enable CPU tag
-	ret = rtl837x_reg_bits_write(priv, RTL837X_CPU_CTRL_REG,
-				     RTL837X_CPU_CTRL_EN_MASK, 1
-			);
+	val = FIELD_PREP(RTL837X_CPU_CTRL_INSERTMODE_MASK, RTL837X_CPU_INSERT_TO_ALL) |
+	      FIELD_PREP(RTL837X_CPU_CTRL_EN_MASK, 1);
+
+	ret = regmap_write_bits(priv->map, RTL837X_CPU_CTRL_REG,
+				RTL837X_CPU_CTRL_INSERTMODE_MASK | RTL837X_CPU_CTRL_EN_MASK,
+				val);
 	if (ret)
 		return ret;
-
-	// Add cpu port to RTL8_4 TAG aware port
-	ret = rtl837x_reg_bits_write(priv, RTL837X_CPU_TAG_AWARE_CTRL_REG, BIT(cpu_dp->index), 1);
-	if (ret)
-		return ret;
-
-	chip_data->csum_feature_backup = master_dev->wanted_features &
-					 (NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM);
-	chip_data->csum_feature_backup |= master_dev->wanted_features &
-					  NETIF_F_HW_CSUM;
-
-	master_dev->wanted_features &= ~(NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM);
-	master_dev->wanted_features &= ~NETIF_F_HW_CSUM;
-	netdev_update_features(master_dev);
 
 	return 0;
 }
 
 static int rtl8372n_teardown_tag_rtl(struct dsa_switch *ds)
 {
-	struct net_device *master_dev = NULL;
-	struct dsa_port *dp, *cpu_dp = NULL;
-	struct rtl8372n *chip_data;
 	struct realtek_priv *priv = ds->priv;
+	u32 val;
+	int ret;
 
-	chip_data = priv->chip_data;
+	val = FIELD_PREP(RTL837X_CPU_CTRL_INSERTMODE_MASK, RTL837X_CPU_INSERT_TO_NONE) |
+	      FIELD_PREP(RTL837X_CPU_CTRL_EN_MASK, 0);
 
-	// Only support one CPU port
-	dsa_switch_for_each_cpu_port(dp, ds) {
-		cpu_dp = dp;
-		break;
-	}
-
-	if (!cpu_dp)
-		return -ENODEV;
-
-	master_dev = cpu_dp->conduit;
-
-	if (!master_dev) {
-		dev_err(priv->dev, "Cannot get master netdev from cpu port\n");
-		return -ENODEV;
-	}
-
-	// Set external CPU DSA tag insert mode
-	/*
-	 *	CPU_INSERT_TO_ALL = 0,
-	 *	CPU_INSERT_TO_TRAPPING,
-	 *	CPU_INSERT_TO_NONE,
-	 *	CPU_INSERT_END
-	 */
-	rtl837x_reg_bits_write(priv, RTL837X_CPU_CTRL_REG,
-			       RTL837X_CPU_CTRL_INSERTMODE_MASK, 2
-			);
-
-	// Disable CPU tag
-	rtl837x_reg_bits_write(priv, RTL837X_CPU_CTRL_REG,
-			       RTL837X_CPU_CTRL_EN_MASK, 0
-			);
+	ret = regmap_write_bits(priv->map, RTL837X_CPU_CTRL_REG,
+				RTL837X_CPU_CTRL_INSERTMODE_MASK | RTL837X_CPU_CTRL_EN_MASK,
+				val);
+	if (ret)
+		return ret;
 
 	// Remove cpu port from RTL8_4 TAG aware port
-	dsa_switch_for_each_cpu_port(dp, ds) {
-		rtl837x_reg_bits_write(priv, RTL837X_CPU_TAG_AWARE_CTRL_REG, BIT(dp->index), 0);
-	}
-
-	master_dev->wanted_features |= chip_data->csum_feature_backup;
-	netdev_update_features(master_dev);
+	ret = regmap_clear_bits(priv->map, RTL837X_CPU_TAG_AWARE_CTRL_REG, dsa_cpu_ports(ds));
+	if (ret)
+		return ret;
 
 	(void)rtl837x_lut_l2_flush_all(priv);
 	return 0;
@@ -1249,73 +1206,39 @@ static int rtl8372n_teardown_tag_rtl(struct dsa_switch *ds)
 static int rtl8372n_set_tag_8021q(struct dsa_switch *ds)
 {
 	struct realtek_priv *priv = ds->priv;
+	u32 val;
 	int ret;
 
-	//  bit0: internal cpu; bit1: external cpu
-	ret = rtl837x_reg_bits_write(priv, RTL837X_SVLAN_TRAP_CTRL_REG,
-				     RTL837X_SVLAN_TRAP_CTRL_CPU_TYPE_MASK, BIT(1)
-			);
-	if (ret)
-		return ret;
+	val = FIELD_PREP(RTL837X_SVLAN_CTRL_PRIORITY_REF_MASK,
+			 RTL837X_SVLAN_CTRL_PRIORITY_REF_CTAG) |
+	      FIELD_PREP(RTL837X_SVLAN_CTRL_UNTAG_ACTION_MASK,
+			 RTL837X_SVLAN_CTRL_UNTAG_ACTION_DROP) |
+	      FIELD_PREP(RTL837X_SVLAN_CTRL_UNASSIGN_ACTION_MASK,
+			 RTL837X_SVLAN_CTRL_UNASSIGN_ACTION_PBSVID);
 
-	// Set S-VLAN upstream priority reference setting.
-	/*
-	 *	REF_INTERNAL_PRI = 0,
-	 *	REF_CTAG_PRI,
-	 *	REF_SVLAN_PRI,
-	 *	REF_PB_PRI,
-	 *	REF_PRI_END
-	 */
-	ret = rtl837x_reg_bits_write(priv, RTL837X_VS_CTRL_REG,
-				     RTL837X_VS_CTRL_SPRISEL_MASK, 1
-			);
-	if (ret)
-		return ret;
-
-	// Drop packets received from the CPU port without an S-tag
-	/*
-	 *	UNTAG_DROP = 0,
-	 *	UNTAG_TRAP,
-	 *	UNTAG_ASSIGN,
-	 *	UNTAG_END
-	 */
-	ret = rtl837x_reg_bits_write(priv, RTL837X_VS_CTRL_REG,
-				     RTL837X_VS_CTRL_UNTAG_MASK, 0
-		);
+	ret = regmap_write(priv->map, RTL837X_SVLAN_CTRL_REG, val);
 	if (ret)
 		return ret;
 
 	// Set custom TPID
-	ret = rtl837x_reg_write(priv, RTL837X_VS_GLB_CTRL_REG, ETH_P_8021Q);
+	ret = regmap_write(priv->map, RTL837X_SVLAN_TPID_REG, ETH_P_8021Q);
 	if (ret)
 		return ret;
 
 	// Set cpu port as service port
-	ret = rtl837x_reg_write(priv, RTL837X_VS_UPLINK_PORT_REG, dsa_cpu_ports(ds));
+	ret = regmap_write(priv->map, RTL837X_SVLAN_UPLINK_PORT_REG, dsa_cpu_ports(ds));
 	if (ret)
 		return ret;
 
 	for (int idx = 0; idx <= RTL837x_C2SIDXMAX;  idx++) {
-		ret = rtl837x_reg_write(priv, RTL837X_VLAN_C2S_ENTRY_REG(idx) + 4, 0);
+		ret = regmap_write(priv->map, RTL837X_VLAN_C2S_ENTRY_REG0(idx), 0);
 		if (ret)
 			return ret;
 
-		ret = rtl837x_reg_write(priv, RTL837X_VLAN_C2S_ENTRY_REG(idx), 0);
+		ret = regmap_write(priv->map, RTL837X_VLAN_C2S_ENTRY_REG1(idx), 0);
 		if (ret)
 			return ret;
 	}
-
-	// Set Port Ingress Tag Action
-	/*
-	 *	UNASSIGN_PBSVID = 0,
-	 *	UNASSIGN_TRAP,
-	 *	UNASSIGN_END
-	 */
-	ret = rtl837x_reg_bits_write(priv, RTL837X_VS_CTRL_REG,
-				     RTL837X_VS_CTRL_UIFSEG_MASK, 0
-		);
-	if (ret)
-		return ret;
 
 	ret = dsa_tag_8021q_register(ds, htons(ETH_P_8021Q));
 	if (ret)
@@ -1326,37 +1249,20 @@ static int rtl8372n_set_tag_8021q(struct dsa_switch *ds)
 
 static int rtl8372n_teardown_tag_8021q(struct dsa_switch *ds)
 {
-	struct rtl837x_vlan_data vlan_data;
-	struct rtl8372n *chip_data;
 	struct realtek_priv *priv = ds->priv;
 	struct dsa_port *dp = NULL;
-
-	chip_data = priv->chip_data;
+	int ret;
 
 	if (ds->tag_8021q_ctx)
 		dsa_tag_8021q_unregister(ds);
 
 	// Clean service port
-	rtl837x_reg_write(priv, RTL837X_VS_UPLINK_PORT_REG, 0);
+	ret = regmap_write(priv->map, RTL837X_SVLAN_UPLINK_PORT_REG, 0);
 
-	vlan_data.mbr = 0;
-	vlan_data.untag = 0;
-	vlan_data.fid = 0;
-	vlan_data.ivl_en = 1;
-
-	// Remove s-tag vlan entries
-	for (int i = 0; i < 4096; i++) {
-		if (chip_data->dsa_tag_8021q_vid[i]) {
-			chip_data->dsa_tag_8021q_vid[i] = false;
-			rtl837x_vlan_set(priv, i, &vlan_data);
-		}
-	}
-
-	dsa_switch_for_each_user_port(dp, ds) {
-		rtl837x_reg_bits_write(priv, RTL837X_VS_PORT_DFLT_SVID_REG(dp->index),
-				       RTL837X_VS_PORT_DFLT_SVID_MASK(dp->index), 0
-				);
-	}
+	dsa_switch_for_each_user_port(dp, ds)
+		regmap_update_bits(priv->map, RTL837X_SVLAN_PORT_DFLT_SVID_REG(dp->index),
+				   RTL837X_SVLAN_PORT_DFLT_SVID_MASK(dp->index),
+				   0);
 
 	(void)rtl837x_lut_l2_flush_all(priv);
 	return 0;
@@ -1376,8 +1282,8 @@ static int rtl8372n_tag_8021q_vlan_add(struct dsa_switch *ds, int port,
 
 	// Set Port SVID
 	if (flags & BRIDGE_VLAN_INFO_PVID)
-		ret = rtl837x_reg_bits_write(priv, RTL837X_VS_PORT_DFLT_SVID_REG(port),
-					     RTL837X_VS_PORT_DFLT_SVID_MASK(port), vid
+		ret = rtl837x_reg_bits_write(priv, RTL837X_SVLAN_PORT_DFLT_SVID_REG(port),
+					     RTL837X_SVLAN_PORT_DFLT_SVID_MASK(port), vid
 				);
 	if (ret)
 		return ret;
@@ -1390,15 +1296,14 @@ static int rtl8372n_tag_8021q_vlan_add(struct dsa_switch *ds, int port,
 	if (ret)
 		goto fail_rollback;
 
-	chip_data->dsa_tag_8021q_vid[vid] = true;
 	return 0;
 
 fail_rollback:
 	dev_err(priv->dev, "failed to add 8021q tag for port(%d) vid: %u\n", port, vid);
 
 	if (flags & BRIDGE_VLAN_INFO_PVID)
-		rtl837x_reg_bits_write(priv, RTL837X_VS_PORT_DFLT_SVID_REG(port),
-				       RTL837X_VS_PORT_DFLT_SVID_MASK(port), 0
+		rtl837x_reg_bits_write(priv, RTL837X_SVLAN_PORT_DFLT_SVID_REG(port),
+				       RTL837X_SVLAN_PORT_DFLT_SVID_MASK(port), 0
 				);
 	return ret;
 }
@@ -1436,12 +1341,10 @@ static int rtl8372n_tag_8021q_vlan_del(struct dsa_switch *ds, int port,
 		return ret;
 	}
 
-	chip_data->dsa_tag_8021q_vid[vid] = false;
-
 	// Clean Port SVID
 	if (dsa_is_user_port(ds, port))
-		ret = rtl837x_reg_bits_write(priv, RTL837X_VS_PORT_DFLT_SVID_REG(port),
-					     RTL837X_VS_PORT_DFLT_SVID_MASK(port), 0
+		ret = rtl837x_reg_bits_write(priv, RTL837X_SVLAN_PORT_DFLT_SVID_REG(port),
+					     RTL837X_SVLAN_PORT_DFLT_SVID_MASK(port), 0
 				);
 	if (ret) {
 		dev_err(priv->dev,
@@ -2677,7 +2580,7 @@ static int rtl8372n_mdio_phy_write_c22(struct mii_bus *bus, int addr, int regnum
 
 static int rtl8372n_mdio_phy_read_c45(struct mii_bus *bus, int addr, int devad, int regnum)
 {
-	struct rtl837x_chip_info *chip_info;
+	const struct rtl837x_chip_info *chip_info;
 	struct rtl8372n *chip_data;
 	struct realtek_priv *priv = bus->priv;
 	u32 val32;
@@ -2718,7 +2621,7 @@ static int rtl8372n_mdio_phy_read_c45(struct mii_bus *bus, int addr, int devad, 
 static int rtl8372n_mdio_phy_write_c45(struct mii_bus *bus, int addr, int devad,
 				       int regnum, u16 val)
 {
-	struct rtl837x_chip_info *chip_info;
+	const struct rtl837x_chip_info *chip_info;
 	struct rtl8372n *chip_data;
 	struct realtek_priv *priv = bus->priv;
 	int port;
