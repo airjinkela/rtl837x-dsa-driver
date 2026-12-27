@@ -126,9 +126,9 @@ enum rtpcs_page {
 
 /* PAGE_TGR_PRO_0 (0x06) */
 #define TGR_PRO_0_REG02   0x02
-#define  TGR_PRO_0_REG02_FSM_RESET_MASK    BIT(12)
-#define  TGR_PRO_0_REG02_10GR_RX_INV_MASK  BIT(13)
 #define  TGR_PRO_0_REG02_10GR_TX_INV_MASK  BIT(14)
+#define  TGR_PRO_0_REG02_10GR_RX_INV_MASK  BIT(13)
+#define  TGR_PRO_0_REG02_FSM_RESET_MASK    BIT(12)
 
 #define TGR_PRO_0_AM_PERIOD             0x12
 #define   TGR_PRO_0_AM_PERIOD_MASK      GENMASK(15, 0)
@@ -176,15 +176,15 @@ enum rtpcs_page {
 #define   TGR_PRO_1_REG16_CFG_QHSG_AN_OPC_RTK	0xaa
 
 #define TGR_PRO_1_REG17    0x11
-#define  TGR_PRO_1_REG17_QHSG_AN_CH0_EN_MASK BIT(0)
-#define  TGR_PRO_1_REG17_QHSG_AN_CH1_EN_MASK BIT(1)
-#define  TGR_PRO_1_REG17_QHSG_AN_CH2_EN_MASK BIT(2)
 #define  TGR_PRO_1_REG17_QHSG_AN_CH3_EN_MASK BIT(3)
+#define  TGR_PRO_1_REG17_QHSG_AN_CH2_EN_MASK BIT(2)
+#define  TGR_PRO_1_REG17_QHSG_AN_CH1_EN_MASK BIT(1)
+#define  TGR_PRO_1_REG17_QHSG_AN_CH0_EN_MASK BIT(0)
 
 /* PAGE_SDS (0x00) */
 #define SDS_REG00     0x00
-#define  SDS_REG00_XSG_TX_INV_MASK  BIT(8)
 #define  SDS_REG00_XSG_RX_INV_MASK  BIT(9)
+#define  SDS_REG00_XSG_TX_INV_MASK  BIT(8)
 #define  SDS_REG00_XSG_RX_EN_MASK   BIT(1)
 #define  SDS_REG00_XSG_TX_EN_MASK   BIT(0)
 
@@ -201,16 +201,17 @@ enum rtpcs_page {
 #define  SDS_REG04_SP_CFG_EN_LINK_FIB1G_MASK   BIT(2)
 
 /* PAGE_SDS_EXT (0x01) */
-#define SDS_EXT_XSG_STS      0x1d     // I Guess
-#define  SDS_EXT_XSG_STS_SYNC_OK_MASK   BIT(0) // I Guess
-#define  SDS_EXT_XSG_STS_LINK_OK_MASK   BIT(4) // I Guess
-#define  SDS_EXT_XSG_STS_SIG_OK_MASK    BIT(8) // I Guess
+#define SDS_EXT_XSG_STS      0x1d
+#define  SDS_EXT_XSG_STS_LECSYNC_OK_MASK  BIT(9)
+#define  SDS_EXT_XSG_STS_SIGN_OK_MASK     BIT(8)
+#define  SDS_EXT_XSG_STS_LINK_OK_MASK     BIT(4)
+#define  SDS_EXT_XSG_STS_SYNC_OK_MASK     BIT(0)
 
 /* PAGE_TGR_STD_1 (0x05) */
 #define TGR_STD_1_10GR_STS     0x00       // I Guess
-#define  TGR_STD_1_10GR_STS_SYNC_OK_MASK   BIT(0)  // I Guess
-#define  TGR_STD_1_10GR_STS_HI_BER_MASK    BIT(1)  // I Guess
 #define  TGR_STD_1_10GR_STS_LINK_OK_MASK   BIT(12) // I Guess
+#define  TGR_STD_1_10GR_STS_HI_BER_MASK    BIT(1)  // I Guess
+#define  TGR_STD_1_10GR_STS_SYNC_OK_MASK   BIT(0)  // I Guess
 
 /* PAGE_WDIG (0x1f) */
 #define WDIG_REG00    0x00
@@ -237,8 +238,8 @@ enum rtpcs_page {
 #define   WDIG_REG05_FRC_REG04_CFG_FORCE_ON  0x3
 
 #define WDIG_10GR_AN  0x0B             // might be wrong
-#define  WDIG_10GR_AN_PAUSE_MASK       BIT(2) // might be wrong
 #define  WDIG_10GR_AN_ASYM_PAUSE_MASK  BIT(3) // might be wrong
+#define  WDIG_10GR_AN_PAUSE_MASK       BIT(2) // might be wrong
 
 /* PAGE_ANA_10G (0x2e) */
 #define ANA_10G_REG06                     0x06
@@ -442,7 +443,7 @@ int rtl837x_serdes_reset_XSG(struct realtek_priv *priv, u8 sds_idx)
 	if (ret)
 		return ret;
 
-	sig_ok =  FIELD_GET(SDS_EXT_XSG_STS_SIG_OK_MASK, tmp);
+	sig_ok =  FIELD_GET(SDS_EXT_XSG_STS_SIGN_OK_MASK, tmp);
 	link_ok = FIELD_GET(SDS_EXT_XSG_STS_LINK_OK_MASK, tmp);
 	sync_ok = FIELD_GET(SDS_EXT_XSG_STS_SYNC_OK_MASK, tmp);
 
