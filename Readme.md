@@ -196,4 +196,4 @@ sfp0: sfp {
     but STP packets were allowed to pass through and forward,
     resulting in a large number of STP packets flooding
     the network and exhausting the resources of the switching chip~~ ***--FIXED***
-  3. Sometimes, the conduit port cannot connect after startup.
+  3. Sometimes, the CPU port cannot connect after startup.  ***--IN TESTING***

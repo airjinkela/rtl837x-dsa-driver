@@ -429,6 +429,7 @@ struct rtl8372n_port {
 	struct delayed_work mib_work;
 
 	struct realtek_priv *priv;
+	phy_interface_t interface;
 	struct phylink_pcs pcs;
 	bool have_pcs;
 	int index;
@@ -997,6 +998,47 @@ static const struct phylink_pcs_ops rtl8372n_sds_pcs_ops = {
 	.pcs_an_restart = rtl8372n_sds_pcs_an_restart,
 };
 
+/* The CPU port PCS was configured before the conduit came up; retrigger the
+ * SerDes RX reset now that the link partner is transmitting.
+ */
+static void rtl8372n_conduit_state_change(struct dsa_switch *ds,
+					  const struct net_device *conduit,
+					  bool operational)
+{
+	struct realtek_priv *priv = ds->priv;
+	struct rtl8372n *chip_data = priv->chip_data;
+	struct dsa_port *cpu_dp = conduit->dsa_ptr;
+	struct rtl8372n_port *port_priv;
+	int ret;
+
+	if (!operational || !cpu_dp || cpu_dp->ds != ds)
+		return;
+
+	dev_dbg(priv->dev, "conduit %s operational, retriggering CPU port SerDes\n",
+		conduit->name);
+
+	port_priv = &chip_data->ports[cpu_dp->index];
+	if (!port_priv->have_pcs)
+		return;
+
+	switch (port_priv->interface) {
+	case PHY_INTERFACE_MODE_USXGMII:
+	case PHY_INTERFACE_MODE_10GBASER:
+		ret = rtl837x_serdes_reset_10G(priv,
+					       PORT_TO_SERDES_IDX(cpu_dp->index));
+		break;
+	default:
+		ret = rtl837x_serdes_reset_XSG(priv,
+					       PORT_TO_SERDES_IDX(cpu_dp->index));
+		break;
+	}
+
+	if (ret)
+		dev_err(priv->dev,
+			"failed to reset SerDes %d of CPU port %d: %d\n",
+			PORT_TO_SERDES_IDX(cpu_dp->index), cpu_dp->index, ret);
+}
+
 static void rtl8372n_phylink_get_caps(struct dsa_switch *ds, int port,
 				      struct phylink_config *config)
 {
@@ -1046,10 +1088,13 @@ static struct phylink_pcs *rtl8372n_phylink_mac_select_pcs(struct phylink_config
 static void rtl8372n_phylink_mac_config(struct phylink_config *config, unsigned int mode,
 					const struct phylink_link_state *state)
 {
+	struct rtl8372n *chip_data;
 	struct realtek_priv *priv;
 	struct dsa_port *dp = dsa_phylink_to_port(config);
 
 	priv = dp->ds->priv;
+	chip_data = priv->chip_data;
+	chip_data->ports[dp->index].interface = state->interface;
 
 	if (!rtl8372n_is_serdes_port(dp->index))
 		return;
@@ -3249,6 +3294,8 @@ static const struct dsa_switch_ops rtl8372n_switch_ops_mdio = {
 
 	.tag_8021q_vlan_add = rtl8372n_tag_8021q_vlan_add,
 	.tag_8021q_vlan_del = rtl8372n_tag_8021q_vlan_del,
+
+	.conduit_state_change = rtl8372n_conduit_state_change,
 
 	.support_eee		= dsa_supports_eee,
 	.set_mac_eee		= rtl8372n_set_mac_eee,
