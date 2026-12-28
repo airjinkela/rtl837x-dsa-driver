@@ -6,6 +6,7 @@
 #include <linux/regmap.h>
 
 #include "rtl837x.h"
+#include "rtl837x_acl.h"
 #include "rtl837x_l2.h"
 #include "rtl837x_vlan.h"
 
@@ -1052,6 +1053,95 @@ static const struct file_operations _led_dump_fops = {
 	.read = _led_dump_read
 };
 
+#define ACL_DUMP_BUF_SIZE (PAGE_SIZE * 32)
+
+static ssize_t _acl_dump_read(struct file *filep, char __user *ubuf,
+			      size_t count, loff_t *offp)
+{
+	struct rtl837x_acl_action action;
+	struct rtl837x_acl_rule rule;
+	struct realtek_priv *priv;
+	struct seq_file *sfile;
+	int ret, len = 0;
+	char *buf;
+	int i;
+
+	sfile = filep->private_data;
+	priv = sfile->private;
+
+	buf = kmalloc(ACL_DUMP_BUF_SIZE, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+
+#define ACL_DUMP_APPEND(fmt, ...) do { \
+		if (len < ACL_DUMP_BUF_SIZE) \
+			len += scnprintf(buf + len, ACL_DUMP_BUF_SIZE - len, \
+					 fmt, ##__VA_ARGS__); \
+	} while (0)
+
+	for (i = 0; i < RTL837X_ACL_RULE_COUNT; i++) {
+		ret = rtl837x_acl_rule_get(priv, i, &rule);
+		if (ret) {
+			ACL_DUMP_APPEND("rule[%d]: read failed: %d\n", i, ret);
+			break;
+		}
+
+		if (!rule.valid)
+			continue;
+
+		ret = rtl837x_acl_action_get(priv, i, &action);
+		if (ret) {
+			ACL_DUMP_APPEND("rule[%d]: action read failed: %d\n",
+					i, ret);
+			break;
+		}
+
+		ACL_DUMP_APPEND("rule[%d] valid:%d tpl:%u tag:0x%x/0x%x\n",
+				i, rule.valid, rule.data.template_idx,
+				rule.data.tag_pppoe, rule.care.tag_pppoe);
+		ACL_DUMP_APPEND("  match: l3:%u/%u l4:%u/%u pmsk:0x%03x/0x%03x\n",
+				rule.data.l3_fmt, rule.care.l3_fmt,
+				rule.data.l4_fmt, rule.care.l4_fmt,
+				rule.data.active_port_mask,
+				rule.care.active_port_mask);
+		ACL_DUMP_APPEND("  data: %04x %04x %04x %04x %04x %04x %04x %04x\n",
+				rule.data.field[0], rule.data.field[1],
+				rule.data.field[2], rule.data.field[3],
+				rule.data.field[4], rule.data.field[5],
+				rule.data.field[6], rule.data.field[7]);
+		ACL_DUMP_APPEND("  care: %04x %04x %04x %04x %04x %04x %04x %04x\n",
+				rule.care.field[0], rule.care.field[1],
+				rule.care.field[2], rule.care.field[3],
+				rule.care.field[4], rule.care.field[5],
+				rule.care.field[6], rule.care.field[7]);
+		ACL_DUMP_APPEND("  action: enable:0x%02x invert:%d cact:%u/%u cvid:%u\n",
+				action.enable, action.invert, action.cact,
+				action.cact_ext, action.cvid);
+		ACL_DUMP_APPEND("    tag:%u sact:%u svid:%u pri:%u rmk:%u/%u\n",
+				action.tag_fmt, action.sact, action.svid,
+				action.pri, action.rmk_act, action.rmk_val);
+		ACL_DUMP_APPEND("    meter:%u log:%u fwd:%u/%d/0x%03x acl_int:%d\n",
+				action.meter_log_idx, action.log_act,
+				action.fwd_act, action.fwd_act_ext,
+				action.fwd_port_mask, action.acl_int);
+		ACL_DUMP_APPEND("    gpio:%d/%u bypass:0x%x\n",
+				action.gpio_en, action.gpio_pin,
+				action.bypass_act);
+	}
+
+#undef ACL_DUMP_APPEND
+
+	ret = simple_read_from_buffer(ubuf, count, offp, buf, len);
+	kfree(buf);
+	return ret;
+}
+
+static const struct file_operations _acl_dump_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_debugfs_open,
+	.read = _acl_dump_read
+};
+
 int rtl837x_debug_proc_init(struct realtek_priv *priv)
 {
 	char name[64];
@@ -1125,6 +1215,10 @@ int rtl837x_debug_proc_init(struct realtek_priv *priv)
 	debugfs_create_file("led_dump", 0400,
 			    priv->debugfs_parent, priv,
 		&_led_dump_fops);
+
+	debugfs_create_file("acl_dump", 0400,
+			    priv->debugfs_parent, priv,
+		&_acl_dump_fops);
 
 	return 0;
 }
