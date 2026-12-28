@@ -16,6 +16,7 @@ rtl8372n_dsa-objs += rtl837x_mdio.o
 rtl8372n_dsa-objs += rtl837x_reg.o
 rtl8372n_dsa-objs += rtl837x_l2.o
 rtl8372n_dsa-objs += rtl837x_vlan.o
+rtl8372n_dsa-objs += rtl837x_acl.o
 rtl8372n_dsa-objs += rtl837x_gpio.o
 rtl8372n_dsa-objs += rtl837x_led.o
 rtl8372n_dsa-objs += rtl837x_serdes.o

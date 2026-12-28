@@ -68,7 +68,9 @@ int rtl837x_ita_execute(struct realtek_priv *priv, enum rtl837x_table table,
 		} else {
 			write_data = true;
 		}
-	} else if (table == RTL837X_TABLE_CVLAN) {
+	} else if (table == RTL837X_TABLE_CVLAN ||
+		   table == RTL837X_TABLE_ACL_RULE ||
+		   table == RTL837X_TABLE_ACL_ACT) {
 		cmd |= FIELD_PREP(RTL837X_TABLE_CTRL_ADDR_MASK, *addr);
 		if (opera == RTL837X_TABLE_OPERA_WRITE)
 			write_data = true;

@@ -10,6 +10,7 @@
 #include <linux/workqueue.h>
 
 #include "rtl837x.h"
+#include "rtl837x_acl.h"
 #include "rtl837x_l2.h"
 #include "rtl837x_vlan.h"
 #include "rtl837x_serdes.h"
@@ -1715,51 +1716,6 @@ undo_transparent:
 	return ret;
 }
 
-/*
- * We can utilize the TRAP functionality of the rtl8_4 tag to redirect BPDU
- * frames to the CPU. This process attaches an rtk8_4 DSA tag to the frames,
- * and we must implement special handling for this tag within the DSA tag
- * receive (rcv) function.
- *
- * The well-known bridge group address 01:80:C2:00:00:00 is treated by the
- * hardware as an ordinary L2 multicast address, so BPDUs received on one port
- * are flooded to every other member port of the bridge instead of being
- * terminated locally.
- *
- * Steer them to the CPU port only, per VLAN, by installing an L2 multicast
- * entry whose member port mask holds nothing but the CPU port.
- *
- * An L2 multicast entry is used instead of an RMA rule because the RMA actions
- * (forward, trap to CPU, drop, forward excluding CPU) cannot express "deliver
- * to the CPU and to no other port", whereas the member port mask of an L2
- * multicast entry can.
- */
-static int rtl8372n_set_bpdu_l2mc_cpu_trap(struct realtek_priv *priv, u32 vid,
-					   u32 cpu_port_mask, bool add)
-{
-	struct rtl837x_lut_entry entry = {0};
-	const u8 bpdu[] = { 0x01, 0x80, 0xC2, 0x00, 0x00, 0x00 };
-	int ret;
-
-	entry.type = RTL837X_LUT_TYPE_L2_MC;
-	memcpy(entry.mc.key.mac_addr, bpdu, ETH_ALEN);
-	entry.mc.key.ivl = true;
-	entry.mc.key.vid_fid = vid;
-
-	if (add) {
-		entry.mc.mbr = (u16)cpu_port_mask;
-		return rtl837x_lut_set(priv, &entry);
-	}
-
-	ret = rtl837x_lut_query(priv, RTL837X_LUT_METHOD_MAC, &entry);
-	if (ret == -ENOENT)
-		return 0;
-	if (ret)
-		return ret;
-
-	return rtl837x_lut_del(priv, entry.addr);
-}
-
 static int rtl8372n_vlan_add(struct dsa_switch *ds, int port,
 			     const struct switchdev_obj_port_vlan *vlan,
 			    struct netlink_ext_ack *extack)
@@ -1801,14 +1757,6 @@ static int rtl8372n_vlan_add(struct dsa_switch *ds, int port,
 			vid);
 		goto fail_rollback;
 	}
-
-	/* Add bpdu trap rule for vlan */
-	ret = rtl8372n_set_bpdu_l2mc_cpu_trap(priv, vid,
-					      dsa_cpu_ports(priv->ds), true);
-	if (ret)
-		dev_warn(priv->dev,
-			 "failed to install BPDU trap for VLAN %04x: %d\n",
-			 vid, ret);
 
 	if (pvid) {
 		ret = rtl8372n_set_pvid(priv, port, vid);
@@ -1876,15 +1824,6 @@ static int rtl8372n_vlan_del(struct dsa_switch *ds, int port,
 			"failed to remove VLAN %04x\n",
 			vlan->vid);
 		return ret;
-	}
-
-	/* The VLAN is really gone now, drop the BPDU trap rule with it */
-	if (!vlan_data.mbr) {
-		ret = rtl8372n_set_bpdu_l2mc_cpu_trap(priv, vlan->vid, 0, false);
-		if (ret)
-			dev_warn(priv->dev,
-				 "failed to remove BPDU trap for VLAN %04x: %d\n",
-				 vlan->vid, ret);
 	}
 
 	return 0;
@@ -3087,34 +3026,12 @@ static int rtl8372n_setup(struct dsa_switch *ds)
 {
 	struct realtek_priv *priv = ds->priv;
 	struct dsa_port *dp;
-	int cpu_dp_cnt = 0;
 	int ret;
 
 	dsa_switch_for_each_port(dp, ds) {
 		if (dsa_port_is_dsa(dp)) {
 			dev_err(priv->dev, "Cascading (DSA link) not supported\n");
 			return -EOPNOTSUPP;
-		}
-
-		if (dsa_port_is_cpu(dp)) {
-			cpu_dp_cnt++;
-			// TODO: multi CPU port support
-			if (cpu_dp_cnt > 1) {
-				dev_err(priv->dev, "We only support one cpu port now\n");
-				return -ENODEV;
-			}
-
-			/*
-			 * Set the external CPU port.
-			 * This is used to trap frames that exceed the L2 auto-learning
-			 * limit, not for the DSA tag (rtl8_4).
-			 * With the rtl8_4 tagger, rtl8372n_set_tag_rtl() overwrites it.
-			 */
-			ret = rtl837x_reg_bits_write(priv, RTL837X_EXT_CPU_CTRL_REG,
-						     RTL837X_EXT_CPU_CTRL_PORT_IDX_MASK, dp->index
-					);
-			if (ret)
-				return ret;
 		}
 	}
 
@@ -3172,6 +3089,10 @@ static int rtl8372n_setup(struct dsa_switch *ds)
 	// Reset vlan table
 	ret = rtl837x_reg_bits_write(priv, RTL837X_VLAN_CTRL_REG,
 				     RTL837X_VLAN_CTRL_TABLE_RST_MASK, 1);
+	if (ret)
+		return ret;
+
+	ret = rtl837x_acl_init(priv);
 	if (ret)
 		return ret;
 
@@ -3248,6 +3169,35 @@ static int rtl8372n_setup(struct dsa_switch *ds)
 		ret = -EPROTONOSUPPORT;
 	}
 	rtnl_unlock();
+	if (ret)
+		return ret;
+
+	struct rtl837x_acl_rule bpdu_rule = {};
+	struct rtl837x_acl_action bpdu_action = {};
+	u32 user_ports = dsa_user_ports(ds);
+
+	bpdu_rule.valid = true;
+	bpdu_rule.data.template_idx = 0;
+
+	/* 01:80:C2:00:00:00 */
+	bpdu_rule.data.field[0] = 0x0000;
+	bpdu_rule.data.field[1] = 0xC200;
+	bpdu_rule.data.field[2] = 0x0180;
+	bpdu_rule.care.field[0] = 0xFFFF;
+	bpdu_rule.care.field[1] = 0xFFFF;
+	bpdu_rule.care.field[2] = 0xFFFF;
+
+	rtl837x_acl_rule_set_active_ports(&bpdu_rule, user_ports);
+
+	ret = rtl837x_acl_rule_set(priv, 0, &bpdu_rule);
+	if (ret)
+		return ret;
+
+	bpdu_action.enable = RTL837X_ACL_ACT_EN_FWD;
+	bpdu_action.fwd_act = RTL837X_ACL_FWD_ACTION_REDIRECT;
+	bpdu_action.fwd_port_mask = dsa_cpu_ports(ds);
+
+	ret = rtl837x_acl_action_set(priv, 0, &bpdu_action);
 	if (ret)
 		return ret;
 
